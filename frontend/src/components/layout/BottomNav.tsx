@@ -11,6 +11,7 @@ import {
     LayoutDashboard,
     MoreHorizontal,
     Plane,
+    Plug,
     Settings,
     Target,
     X,
@@ -28,6 +29,7 @@ const moreItems = [
     { href: "/goals", label: "Goals", icon: Target },
     { href: "/liquid-funds", label: "Liquid Funds", icon: DollarSign },
     { href: "/settings/notifications", label: "Settings", icon: Settings },
+    { href: "/settings/integrations", label: "Integrations", icon: Plug },
 ];
 
 export function BottomNav() {
