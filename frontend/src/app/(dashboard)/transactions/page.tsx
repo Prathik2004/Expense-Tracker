@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { Fragment, useState, useEffect, useMemo } from "react";
 import api from "@/lib/api";
 import dynamic from 'next/dynamic';
 import {
@@ -14,16 +14,13 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { format } from "date-fns";
+import { format, isToday, isYesterday } from "date-fns";
 import {
     Plus,
     Search,
     Filter,
     Download,
     FileText,
-    ChevronDown,
-    ChevronUp,
     X,
     Loader2,
     Edit2,
@@ -35,9 +32,22 @@ import { hapticWarning } from "@/lib/haptic";
 import { toast } from "sonner";
 import { useNotificationStore } from "@/store/notification.store";
 import { useTransactions } from "@/hooks/useTransactions";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 const AddTransactionModal = dynamic(() => import("@/components/transactions/AddTransactionModal").then(mod => mod.AddTransactionModal), { ssr: false });
+
+interface ActivityTransaction {
+    _id: string;
+    date: string;
+    type: "income" | "expense" | "investment";
+    amount: number;
+    category: string;
+    description?: string;
+    createdAt?: string;
+    updatedAt?: string;
+}
+
+const EMPTY_TRANSACTIONS: ActivityTransaction[] = [];
 
 export default function TransactionsPage() {
     const queryClient = useQueryClient();
@@ -52,13 +62,14 @@ export default function TransactionsPage() {
     const [maxAmount, setMaxAmount] = useState("");
     const [selectedCategories, setSelectedCategories] = useState<string[]>([]);
     const [isAdvancedOpen, setIsAdvancedOpen] = useState(false);
+    const [isExportOpen, setIsExportOpen] = useState(false);
 
-    const [page, setPage] = useState(1);
-    const [limit, setLimit] = useState(20);
+    const [limit, setLimit] = useState(7);
 
     // UI State
     const [isModalOpen, setIsModalOpen] = useState(false);
-    const [editingTransaction, setEditingTransaction] = useState<any>(null);
+    const [editingTransaction, setEditingTransaction] = useState<ActivityTransaction | Omit<ActivityTransaction, "_id" | "createdAt" | "updatedAt"> | null>(null);
+    const [expandedTransactionId, setExpandedTransactionId] = useState<string | null>(null);
 
     const filters = {
         type,
@@ -68,26 +79,30 @@ export default function TransactionsPage() {
         minAmount,
         maxAmount,
         category: selectedCategories.join(','),
-        page,
+        page: 1,
         limit,
     };
 
     const {
         data,
         isLoading,
-        isFetching,
-        refetch
+        isFetching
     } = useTransactions(filters);
 
-    const transactions = data?.data || [];
+    const transactions: ActivityTransaction[] = data?.data ?? EMPTY_TRANSACTIONS;
     const total = data?.totalItems || 0;
-    const totalPages = data?.totalPages || 0;
     const loadedCount = transactions.length;
-
+    const { data: monthlySummary, isError: isSummaryError } = useQuery({
+        queryKey: ["transactions", "summary"],
+        queryFn: async () => {
+            const response = await api.get("/transactions/summary");
+            return response.data as { income: number; expense: number; investment: number; balance: number };
+        },
+    });
 
     useEffect(() => {
         const handleSync = () => {
-            queryClient.invalidateQueries({ queryKey: ['transactions'] });
+            void queryClient.invalidateQueries({ queryKey: ['transactions'] });
         };
 
         window.addEventListener('sync_transactions', handleSync);
@@ -95,6 +110,34 @@ export default function TransactionsPage() {
             window.removeEventListener('sync_transactions', handleSync);
         };
     }, [queryClient]);
+
+    const resetPagination = () => {
+        setLimit(7);
+    };
+
+    const groupedTransactions = useMemo(() => {
+        const groups = new Map<string, { date: Date; transactions: ActivityTransaction[]; net: number }>();
+        transactions.forEach((tx) => {
+            const date = new Date(tx.date);
+            const key = format(date, "yyyy-MM-dd");
+            const group = groups.get(key) || { date, transactions: [], net: 0 };
+            group.transactions.push(tx);
+            group.net += tx.type === "income" ? tx.amount : -tx.amount;
+            groups.set(key, group);
+        });
+        return Array.from(groups.entries());
+    }, [transactions]);
+
+    const getDayLabel = (date: Date) => {
+        if (isToday(date)) return "Today";
+        if (isYesterday(date)) return "Yesterday";
+        return format(date, "d MMM yyyy");
+    };
+
+    const formatMoney = (amount: number) => amount.toLocaleString("en-IN", {
+        minimumFractionDigits: 0,
+        maximumFractionDigits: 2,
+    });
 
     const handleDelete = async (id: string) => {
         hapticWarning();
@@ -106,7 +149,7 @@ export default function TransactionsPage() {
                     try {
                         await api.delete(`/transactions/${id}`);
                         toast.success("Transaction deleted successfully");
-                        queryClient.invalidateQueries({ queryKey: ['transactions'] });
+                        void queryClient.invalidateQueries({ queryKey: ['transactions'] });
                     } catch (err) {
                         console.error("Failed to delete transaction", err);
                         toast.error("Failed to delete transaction. Please try again.");
@@ -121,15 +164,19 @@ export default function TransactionsPage() {
         });
     };
 
-    const handleEdit = (tx: any) => {
+    const handleEdit = (tx: ActivityTransaction) => {
         setEditingTransaction(tx);
         setIsModalOpen(true);
     };
 
-    const handleCopy = (tx: any) => {
-        // Create a copy without the ID
-        const { _id, createdAt, updatedAt, ...rest } = tx;
-        setEditingTransaction(rest);
+    const handleCopy = (tx: ActivityTransaction) => {
+        setEditingTransaction({
+            type: tx.type,
+            amount: tx.amount,
+            category: tx.category,
+            description: tx.description,
+            date: tx.date,
+        });
         setIsModalOpen(true);
         toast.info("Transaction details copied", {
             description: "Review and save to duplicate."
@@ -211,81 +258,114 @@ export default function TransactionsPage() {
 
 
     return (
-        <div className="space-y-6 pb-20">
-            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-                <div>
-                    <h1 className="text-3xl font-bold tracking-tight">Transactions</h1>
-                    <p className="text-zinc-500 dark:text-zinc-400 mt-1">
-                        Viewing <span className="font-semibold text-zinc-900 dark:text-zinc-100">{loadedCount}</span> of <span className="font-semibold text-zinc-900 dark:text-zinc-100">{total}</span> transactions.
-                    </p>
-                </div>
-
-                <div className="flex flex-wrap gap-2">
-                    <Button variant="outline" size="sm" onClick={handleExportCSV}>
-                        <Download className="w-4 h-4 mr-1" />
-                        CSV
-                    </Button>
-                    <Button variant="outline" size="sm" onClick={handleExportPDF}>
-                        <FileText className="w-4 h-4 mr-1" />
-                        PDF Report
-                    </Button>
-                    <Button size="sm" onClick={() => { setEditingTransaction(null); setIsModalOpen(true); }}>
-                        <Plus className="w-4 h-4 mr-1" />
-                        Add New
+        <div className="mx-auto w-full max-w-5xl space-y-4 pb-24 md:pb-8">
+            <div className="flex items-center justify-between gap-3">
+                <h1 className="text-[28px] font-bold leading-tight tracking-tight">Activity</h1>
+                <div className="flex shrink-0 items-center gap-2">
+                    <div className="relative">
+                        <Button
+                            type="button"
+                            variant="outline"
+                            aria-label="Export"
+                            aria-expanded={isExportOpen}
+                            onClick={() => setIsExportOpen((open) => !open)}
+                            className="h-11 w-11 rounded-[14px] p-0"
+                        >
+                            <Download className="h-[18px] w-[18px]" />
+                        </Button>
+                        {isExportOpen && (
+                            <div className="absolute right-0 top-12 z-30 w-44 overflow-hidden rounded-xl border border-zinc-200 bg-white p-1 shadow-xl dark:border-zinc-800 dark:bg-zinc-900">
+                                <button
+                                    type="button"
+                                    onClick={() => { setIsExportOpen(false); void handleExportCSV(); }}
+                                    className="flex h-10 w-full items-center gap-2 rounded-lg px-3 text-left text-sm hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                                >
+                                    <Download className="h-4 w-4" />
+                                    Export CSV
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => { setIsExportOpen(false); void handleExportPDF(); }}
+                                    className="flex h-10 w-full items-center gap-2 rounded-lg px-3 text-left text-sm hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                                >
+                                    <FileText className="h-4 w-4" />
+                                    PDF report
+                                </button>
+                            </div>
+                        )}
+                    </div>
+                    <Button
+                        type="button"
+                        onClick={() => { setEditingTransaction(null); setIsModalOpen(true); }}
+                        className="h-11 rounded-xl px-4 text-sm"
+                    >
+                        <Plus className="mr-1 h-4 w-4" />
+                        Add
                     </Button>
                 </div>
             </div>
 
-            <div className="bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-xl p-4 shadow-sm">
-                <div className="flex flex-col sm:flex-row gap-4">
-                    <div className="relative flex-1">
-                        <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-zinc-500" />
-                        <Input
-                            placeholder="Search descriptions..."
-                            value={search}
-                            onChange={(e) => setSearch(e.target.value)}
-                            className="pl-9 h-10"
-                        />
+            <section className="rounded-2xl border border-zinc-200/80 bg-white p-5 shadow-sm dark:border-zinc-800 dark:bg-zinc-900/70">
+                <p className="text-[13px] text-zinc-500 dark:text-zinc-400">{format(new Date(), "MMMM yyyy")} · net</p>
+                <p className={`mt-1 text-[34px] font-bold leading-tight tracking-tight ${monthlySummary?.balance !== undefined && monthlySummary.balance < 0 ? "text-rose-500" : ""}`}>
+                    {monthlySummary?.balance !== undefined && monthlySummary.balance < 0 ? "−" : "+"}₹{formatMoney(Math.abs(monthlySummary?.balance || 0))}
+                </p>
+                {isSummaryError && <p role="alert" className="mt-1 text-xs text-rose-500">Monthly summary could not be loaded.</p>}
+                <div className="mt-4 grid grid-cols-3">
+                    <div>
+                        <p className="text-xs text-zinc-500 dark:text-zinc-400">Income</p>
+                        <p className="mt-1 text-sm font-semibold text-emerald-500">₹{formatMoney(monthlySummary?.income || 0)}</p>
                     </div>
-                    <div className="flex gap-2">
-                        <Select value={type} onValueChange={(v) => { setType(v as string); setPage(1); }}>
-                            <SelectTrigger className="w-[140px] h-10">
-                                <SelectValue placeholder="Type" />
-                            </SelectTrigger>
-                            <SelectContent>
-                                <SelectItem value="all">All Types</SelectItem>
-                                <SelectItem value="income">Income</SelectItem>
-                                <SelectItem value="expense">Expense</SelectItem>
-                                <SelectItem value="investment">Investment</SelectItem>
-                            </SelectContent>
-                        </Select>
-                        <Button
-                            variant={isAdvancedOpen ? "secondary" : "outline"}
-                            className="h-10 px-3"
-                            onClick={() => setIsAdvancedOpen(!isAdvancedOpen)}
-                        >
-                            <Filter className="w-4 h-4 mr-2" />
-                            Filters
-                            {isAdvancedOpen ? <ChevronUp className="w-3 h-3 ml-2" /> : <ChevronDown className="w-3 h-3 ml-2" />}
-                        </Button>
+                    <div className="border-l border-zinc-200 pl-3 sm:pl-4 dark:border-zinc-800">
+                        <p className="text-xs text-zinc-500 dark:text-zinc-400">Expense</p>
+                        <p className="mt-1 text-sm font-semibold text-rose-500">₹{formatMoney(monthlySummary?.expense || 0)}</p>
+                    </div>
+                    <div className="border-l border-zinc-200 pl-3 sm:pl-4 dark:border-zinc-800">
+                        <p className="text-xs text-zinc-500 dark:text-zinc-400">Invested</p>
+                        <p className="mt-1 text-sm font-semibold text-violet-500">₹{formatMoney(monthlySummary?.investment || 0)}</p>
                     </div>
                 </div>
+            </section>
+
+            <section className="space-y-3">
+            <div className="flex items-center gap-2">
+                <div className="relative min-w-0 flex-1">
+                    <Search className="pointer-events-none absolute left-3.5 top-1/2 h-[18px] w-[18px] -translate-y-1/2 text-zinc-400" />
+                    <Input
+                        aria-label="Search transactions"
+                        placeholder="Search transactions"
+                        value={search}
+                        onChange={(e) => { setSearch(e.target.value); resetPagination(); }}
+                        className="h-12 rounded-[14px] pl-11"
+                    />
+                </div>
+                <Button
+                    type="button"
+                    variant={isAdvancedOpen ? "secondary" : "outline"}
+                    aria-label="Filters"
+                    aria-expanded={isAdvancedOpen}
+                    onClick={() => setIsAdvancedOpen((open) => !open)}
+                    className="h-12 w-12 shrink-0 rounded-[14px] p-0"
+                >
+                    <Filter className="h-4 w-4" />
+                </Button>
+            </div>
 
                 {isAdvancedOpen && (
-                    <div className="mt-4 pt-4 border-t border-zinc-100 dark:border-zinc-800 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 animate-in fade-in slide-in-from-top-2 duration-200">
+                    <div className="grid grid-cols-1 gap-4 rounded-2xl border border-zinc-200 bg-white p-4 shadow-sm animate-in fade-in slide-in-from-top-2 duration-200 sm:grid-cols-2 lg:grid-cols-4 dark:border-zinc-800 dark:bg-zinc-900/70">
                         <div className="space-y-2">
                             <label className="text-[11px] font-medium uppercase text-zinc-400">Date Range</label>
                             <div className="flex gap-2">
                                 <Input
                                     type="date"
                                     value={startDate}
-                                    onChange={(e) => setStartDate(e.target.value)}
+                                    onChange={(e) => { setStartDate(e.target.value); resetPagination(); }}
                                     className="h-9 text-xs"
                                 />
                                 <Input
                                     type="date"
                                     value={endDate}
-                                    onChange={(e) => setEndDate(e.target.value)}
+                                    onChange={(e) => { setEndDate(e.target.value); resetPagination(); }}
                                     className="h-9 text-xs"
                                 />
                             </div>
@@ -297,14 +377,14 @@ export default function TransactionsPage() {
                                     type="number"
                                     placeholder="Min"
                                     value={minAmount}
-                                    onChange={(e) => setMinAmount(e.target.value)}
+                                    onChange={(e) => { setMinAmount(e.target.value); resetPagination(); }}
                                     className="h-9 text-xs"
                                 />
                                 <Input
                                     type="number"
                                     placeholder="Max"
                                     value={maxAmount}
-                                    onChange={(e) => setMaxAmount(e.target.value)}
+                                    onChange={(e) => { setMaxAmount(e.target.value); resetPagination(); }}
                                     className="h-9 text-xs"
                                 />
                             </div>
@@ -323,6 +403,7 @@ export default function TransactionsPage() {
                                             } else {
                                                 setSelectedCategories([...selectedCategories, cat]);
                                             }
+                                            resetPagination();
                                         }}
                                     >
                                         {cat}
@@ -343,6 +424,7 @@ export default function TransactionsPage() {
                                     setSelectedCategories([]);
                                     setSearch("");
                                     setType("all");
+                                    resetPagination();
                                 }}
                             >
                                 <X className="w-3 h-3 mr-1" />
@@ -351,167 +433,188 @@ export default function TransactionsPage() {
                         </div>
                     </div>
                 )}
+            </section>
+
+            <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
+                {([
+                    ["all", "All"],
+                    ["expense", "Expense"],
+                    ["income", "Income"],
+                    ["investment", "Invest"],
+                ] as [string, string][]).map(([value, label]) => (
+                    <button
+                        key={value}
+                        type="button"
+                        onClick={() => { setType(value); resetPagination(); }}
+                        className={`h-9 shrink-0 rounded-full px-4 text-sm font-medium transition ${
+                            type === value
+                                ? "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-950"
+                                : "bg-zinc-100 text-zinc-600 hover:bg-zinc-200 dark:bg-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-700"
+                        }`}
+                    >
+                        {label}
+                    </button>
+                ))}
             </div>
 
-            <div className="border border-zinc-200 dark:border-zinc-800 rounded-xl overflow-hidden bg-white dark:bg-zinc-950 shadow-sm relative">
+            <div className="relative">
                 {isFetching && (
                     <div className="absolute inset-x-0 top-0 h-1 bg-primary/20 animate-pulse transition-opacity duration-300 z-10">
                         <div className="h-full bg-primary animate-[shimmer_2s_infinite]" style={{ width: '40%' }} />
                     </div>
                 )}
-                <div className="md:hidden divide-y divide-zinc-100 dark:divide-zinc-800">
+                <div className="space-y-3 md:hidden">
                     {isLoading ? (
-                        <div className="p-8 text-center">
+                        <div className="flex h-40 items-center justify-center">
                             <Loader2 className="w-6 h-6 animate-spin mx-auto text-primary" />
                         </div>
                     ) : transactions.length === 0 ? (
-                        <div className="p-8 text-center text-zinc-500">
+                        <div className="rounded-2xl border border-dashed border-zinc-300 p-10 text-center text-sm text-zinc-500 dark:border-zinc-700">
                             No transactions found.
                         </div>
                     ) : (
-                        transactions.map((tx: any) => (
-                            <TransactionRow
-                                key={tx._id}
-                                transaction={tx}
-                                onEdit={handleEdit}
-                                onDelete={handleDelete}
-                                onCopy={handleCopy}
-                            />
+                        groupedTransactions.map(([dayKey, group]) => (
+                            <section key={dayKey}>
+                                <div className="flex items-center justify-between px-1 pb-2 text-xs font-medium text-zinc-500 dark:text-zinc-400">
+                                    <span>{getDayLabel(group.date)}</span>
+                                    <span className={group.net >= 0 ? "text-emerald-500" : "text-zinc-600 dark:text-zinc-300"}>
+                                        {group.net < 0 ? "−" : "+"}₹{formatMoney(Math.abs(group.net))}
+                                    </span>
+                                </div>
+                                <div className="overflow-hidden rounded-2xl border border-zinc-200/80 bg-white shadow-sm dark:border-zinc-800 dark:bg-zinc-900/70">
+                                    {group.transactions.map((tx) => (
+                                        <TransactionRow
+                                            key={tx._id}
+                                            transaction={tx}
+                                            onEdit={handleEdit}
+                                            onDelete={handleDelete}
+                                            onCopy={handleCopy}
+                                        />
+                                    ))}
+                                </div>
+                            </section>
                         ))
                     )}
                 </div>
 
-                <div className="hidden md:block">
-                    <Table>
+                <div className="hidden overflow-hidden rounded-2xl border border-zinc-200/80 bg-white shadow-sm md:block dark:border-zinc-800 dark:bg-zinc-900/70">
+                    <Table className="min-w-[842px] table-fixed">
                         <TableHeader>
                             <TableRow className="bg-zinc-50/50 dark:bg-zinc-900/50 hover:bg-zinc-50/50 dark:hover:bg-zinc-900/50">
-                                <TableHead className="w-[120px]">Date</TableHead>
-                                <TableHead>Description</TableHead>
-                                <TableHead>Category</TableHead>
-                                <TableHead>Type</TableHead>
-                                <TableHead className="text-right">Amount</TableHead>
-                                <TableHead className="text-right">Actions</TableHead>
+                                <TableHead className="w-[112px]">Date</TableHead>
+                                <TableHead className="w-[300px]">Description</TableHead>
+                                <TableHead className="w-[150px]">Category</TableHead>
+                                <TableHead className="w-[130px]">Type</TableHead>
+                                <TableHead className="w-[150px] text-right">Amount</TableHead>
                             </TableRow>
                         </TableHeader>
                         <TableBody>
                             {isLoading ? (
                                 <TableRow>
-                                    <TableCell colSpan={6} className="h-24 text-center">
+                                    <TableCell colSpan={5} className="h-24 text-center">
                                         <Loader2 className="w-6 h-6 animate-spin mx-auto text-primary" />
                                     </TableCell>
                                 </TableRow>
                             ) : transactions.length === 0 ? (
                                 <TableRow>
-                                    <TableCell colSpan={6} className="h-24 text-center text-zinc-500">
+                                    <TableCell colSpan={5} className="h-24 text-center text-zinc-500">
                                         No transactions found.
                                     </TableCell>
                                 </TableRow>
                             ) : (
-                                transactions.map((tx: any) => (
-                                    <TableRow key={tx._id} className="group hover:bg-zinc-50/50 dark:hover:bg-zinc-900/40 transition-colors">
-                                        <TableCell className="font-medium text-xs sm:text-sm">
-                                            {format(new Date(tx.date), 'MMM dd, yyyy')}
-                                        </TableCell>
-                                        <TableCell className="max-w-[150px] truncate">{tx.description || '-'}</TableCell>
-                                        <TableCell>
-                                            <Badge variant="outline" className="font-normal text-[11px] h-5">
-                                                {tx.category}
-                                            </Badge>
-                                        </TableCell>
-                                        <TableCell>
-                                            <Badge
-                                                variant="secondary"
-                                                className={`text-[11px] h-5 ${tx.type === 'income' ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400' :
-                                                    tx.type === 'expense' ? 'bg-rose-100 text-rose-700 dark:bg-rose-900/30 dark:text-rose-400' :
-                                                        'bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-400'
-                                                    }`}
+                                transactions.map((tx) => {
+                                    const isExpanded = expandedTransactionId === tx._id;
+                                    return (
+                                        <Fragment key={tx._id}>
+                                            <TableRow
+                                                aria-expanded={isExpanded}
+                                                tabIndex={0}
+                                                onClick={() => setExpandedTransactionId(isExpanded ? null : tx._id)}
+                                                onKeyDown={(event) => {
+                                                    if (event.key === "Enter" || event.key === " ") {
+                                                        event.preventDefault();
+                                                        setExpandedTransactionId(isExpanded ? null : tx._id);
+                                                    }
+                                                }}
+                                                className="cursor-pointer hover:bg-zinc-50/70 dark:hover:bg-zinc-800/50"
                                             >
-                                                {tx.type.charAt(0).toUpperCase() + tx.type.slice(1)}
-                                            </Badge>
-                                        </TableCell>
-                                        <TableCell className={`text-right font-semibold ${tx.type === 'income' ? 'text-emerald-600 dark:text-emerald-500' : tx.type === 'expense' ? 'text-zinc-900 dark:text-zinc-100' : 'text-purple-600 dark:text-purple-500'}`}>
-                                            {tx.type === 'expense' ? '-' : '+'}₹{tx.amount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                                        </TableCell>
-                                        <TableCell className="text-right">
-                                            <div className="flex justify-end gap-1 opacity-100 sm:opacity-0 group-hover:opacity-100 transition-opacity">
-                                                <Button size="icon" variant="ghost" className="h-8 w-8 text-zinc-500" onClick={() => handleEdit(tx)}>
-                                                    <Edit2 className="w-3.5 h-3.5" />
-                                                </Button>
-                                                <Button size="icon" variant="ghost" className="h-8 w-8 text-zinc-500" onClick={() => handleCopy(tx)}>
-                                                    <Copy className="w-3.5 h-3.5" />
-                                                </Button>
-                                                <Button size="icon" variant="ghost" className="h-8 w-8 text-rose-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-900/20" onClick={() => handleDelete(tx._id)}>
-                                                    <Trash2 className="w-3.5 h-3.5" />
-                                                </Button>
-                                            </div>
-                                        </TableCell>
-                                    </TableRow>
-                                ))
+                                                <TableCell className="w-[112px] whitespace-nowrap font-medium text-xs">
+                                                    {format(new Date(tx.date), 'MMM dd, yyyy')}
+                                                </TableCell>
+                                                <TableCell className="w-[300px] max-w-[300px] truncate" title={tx.description || ""}>
+                                                    {tx.description || '-'}
+                                                </TableCell>
+                                                <TableCell className="w-[150px]">
+                                                    <Badge variant="outline" className="max-w-full truncate font-normal text-[11px]">
+                                                        {tx.category}
+                                                    </Badge>
+                                                </TableCell>
+                                                <TableCell className="w-[130px]">
+                                                    <Badge
+                                                        variant="secondary"
+                                                        className={`text-[11px] ${tx.type === 'income' ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400' :
+                                                            tx.type === 'expense' ? 'bg-rose-100 text-rose-700 dark:bg-rose-900/30 dark:text-rose-400' :
+                                                                'bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-400'
+                                                            }`}
+                                                    >
+                                                        {tx.type.charAt(0).toUpperCase() + tx.type.slice(1)}
+                                                    </Badge>
+                                                </TableCell>
+                                                <TableCell className={`w-[150px] whitespace-nowrap text-right font-semibold ${tx.type === 'income' ? 'text-emerald-600 dark:text-emerald-500' : tx.type === 'expense' ? 'text-zinc-900 dark:text-zinc-100' : 'text-purple-600 dark:text-purple-500'}`}>
+                                                    {tx.type === 'expense' ? '−' : '+'}₹{tx.amount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                                                </TableCell>
+                                            </TableRow>
+                                            {isExpanded && (
+                                                <TableRow className="bg-zinc-50/70 hover:bg-zinc-50/70 dark:bg-zinc-800/40 dark:hover:bg-zinc-800/40">
+                                                    <TableCell colSpan={5} className="py-2">
+                                                        <div className="flex items-center gap-2">
+                                                            <Button size="sm" variant="outline" className="h-8 gap-1.5 text-xs" onClick={() => handleEdit(tx)}>
+                                                                <Edit2 className="h-3.5 w-3.5" />
+                                                                Edit
+                                                            </Button>
+                                                            <Button size="sm" variant="outline" className="h-8 gap-1.5 text-xs" onClick={() => handleCopy(tx)}>
+                                                                <Copy className="h-3.5 w-3.5" />
+                                                                Copy
+                                                            </Button>
+                                                            <Button size="sm" variant="outline" className="h-8 gap-1.5 border-rose-200 text-rose-600 hover:bg-rose-50 hover:text-rose-700 dark:border-rose-900 dark:text-rose-400 dark:hover:bg-rose-950/40" onClick={() => handleDelete(tx._id)}>
+                                                                <Trash2 className="h-3.5 w-3.5" />
+                                                                Delete
+                                                            </Button>
+                                                        </div>
+                                                    </TableCell>
+                                                </TableRow>
+                                            )}
+                                        </Fragment>
+                                    );
+                                })
                             )}
                         </TableBody>
                     </Table>
                 </div>
             </div>
 
-            {/* Debug Info (Hidden in Production) */}
-            <div className="hidden">
-                Total: {total}, Pages: {totalPages}, Page: {page}, Loaded: {loadedCount}
-            </div>
-
-            {/* Pagination Footer */}
-            {(total > limit) && (
-                <div className="flex flex-col sm:flex-row justify-between items-center gap-4 mt-6 pb-12 px-2 border-t border-zinc-100 dark:border-zinc-800 pt-6">
-                    <p className="text-xs sm:text-sm text-zinc-500 font-medium">
-                        Page <span className="text-zinc-900 dark:text-zinc-100">{page}</span> of <span className="text-zinc-900 dark:text-zinc-100">{totalPages}</span>
-                    </p>
-                    <div className="flex items-center gap-2">
-                        <Button
-                            variant="outline"
-                            size="sm"
-                            className="h-9 px-4 rounded-xl border-zinc-200 dark:border-zinc-800 hover:bg-zinc-50 dark:hover:bg-zinc-900"
-                            onClick={() => { setPage(p => Math.max(1, p - 1)); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
-                            disabled={page === 1}
-                        >
-                            Previous
-                        </Button>
-
-                        <div className="hidden sm:flex items-center gap-1.5">
-                            {Array.from({ length: totalPages }, (_, i) => i + 1)
-                                .filter(p => p === 1 || p === totalPages || Math.abs(p - page) <= 1)
-                                .map((p, i, arr) => (
-                                    <div key={p} className="flex items-center">
-                                        {i > 0 && arr[i - 1] !== p - 1 && (
-                                            <span className="text-zinc-400 px-1">...</span>
-                                        )}
-                                        <Button
-                                            variant={page === p ? "default" : "outline"}
-                                            size="sm"
-                                            className={`w-9 h-9 p-0 rounded-xl ${page === p ? 'shadow-sm' : 'border-zinc-200 dark:border-zinc-800'}`}
-                                            onClick={() => { setPage(p); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
-                                        >
-                                            {p}
-                                        </Button>
-                                    </div>
-                                ))}
-                        </div>
-
-                        <Button
-                            variant="outline"
-                            size="sm"
-                            className="h-9 px-4 rounded-xl border-zinc-200 dark:border-zinc-800 hover:bg-zinc-50 dark:hover:bg-zinc-900"
-                            onClick={() => { setPage(p => Math.min(totalPages, p + 1)); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
-                            disabled={page === totalPages}
-                        >
-                            Next
-                        </Button>
-                    </div>
-                </div>
+            {total > 0 && (
+                <p className="pt-1 text-center text-xs text-zinc-500 dark:text-zinc-400">
+                    Showing {loadedCount} of {total}
+                </p>
+            )}
+            {loadedCount < total && (
+                <button
+                    type="button"
+                    disabled={isFetching}
+                    onClick={() => setLimit((currentLimit) => currentLimit + 7)}
+                    className="h-11 w-full rounded-xl bg-zinc-100 text-sm font-semibold text-zinc-800 transition-colors hover:bg-zinc-200 disabled:opacity-60 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700"
+                >
+                    {isFetching ? <Loader2 className="mx-auto h-4 w-4 animate-spin" /> : "Show more"}
+                </button>
             )}
 
             <AddTransactionModal
                 isOpen={isModalOpen}
                 onClose={() => setIsModalOpen(false)}
-                onSuccess={() => queryClient.invalidateQueries({ queryKey: ['transactions'] })}
+                onSuccess={() => {
+                    void queryClient.invalidateQueries({ queryKey: ['transactions'] });
+                }}
                 transaction={editingTransaction}
             />
         </div>

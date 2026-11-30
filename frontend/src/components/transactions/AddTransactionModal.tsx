@@ -1,37 +1,35 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { useRouter } from "next/navigation";
+import axios from "axios";
 import api from "@/lib/api";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import {
     Dialog,
     DialogContent,
     DialogHeader,
-    DialogTitle,
-    DialogDescription
+    DialogTitle
 } from "@/components/ui/dialog";
-import {
-    Select,
-    SelectContent,
-    SelectItem,
-    SelectTrigger,
-    SelectValue
-} from "@/components/ui/select";
-import { Loader2 } from "lucide-react";
+import { Loader2, X } from "lucide-react";
 import { evaluateMath } from "@/lib/mathParser";
-import { hapticLight, hapticSuccess } from "@/lib/haptic";
+import { hapticSuccess } from "@/lib/haptic";
 import { useNotificationStore } from "@/store/notification.store";
 import { sounds } from "@/lib/sounds";
 
+
+interface TransactionDraft {
+    _id?: string;
+    type?: "income" | "expense" | "investment";
+    amount?: number;
+    category?: string;
+    description?: string;
+    date?: string | Date;
+}
 
 interface AddTxProps {
     isOpen: boolean;
     onClose: () => void;
     onSuccess: () => void;
-    transaction?: any; // Optional transaction for editing
+    transaction?: TransactionDraft | null;
 }
 
 const CATEGORIES: Record<string, string[]> = {
@@ -48,6 +46,7 @@ export function AddTransactionModal({ isOpen, onClose, onSuccess, transaction }:
     const [category, setCategory] = useState(transaction?.category || "");
     const [description, setDescription] = useState(transaction?.description || "");
     const [date, setDate] = useState(transaction?.date ? new Date(transaction.date).toISOString().split('T')[0] : new Date().toISOString().split('T')[0]);
+    const [isNoteOpen, setIsNoteOpen] = useState(Boolean(transaction?.description));
     const [isLoading, setIsLoading] = useState(false);
     const [error, setError] = useState("");
     const notifications = useNotificationStore();
@@ -65,6 +64,7 @@ export function AddTransactionModal({ isOpen, onClose, onSuccess, transaction }:
             setCategory(transaction?.category || "");
             setDescription(transaction?.description || "");
             setDate(transaction?.date ? new Date(transaction.date).toISOString().split('T')[0] : new Date().toISOString().split('T')[0]);
+            setIsNoteOpen(Boolean(transaction?.description));
             setIsAddingCategory(false);
             setNewCategory("");
             setPredictedAmount(null);
@@ -116,7 +116,7 @@ export function AddTransactionModal({ isOpen, onClose, onSuccess, transaction }:
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
-        const finalCategory = isAddingCategory ? newCategory : category;
+        const finalCategory = isAddingCategory ? newCategory.trim() : category;
 
         if (!amount || !finalCategory || !date) {
             setError("Please fill all required fields");
@@ -138,7 +138,7 @@ export function AddTransactionModal({ isOpen, onClose, onSuccess, transaction }:
                 date: new Date(date).toISOString()
             };
 
-            if (isEdit) {
+            if (transaction?._id) {
                 await api.patch(`/transactions/${transaction._id}`, data);
             } else {
                 await api.post("/transactions", data);
@@ -158,8 +158,11 @@ export function AddTransactionModal({ isOpen, onClose, onSuccess, transaction }:
             }
 
             setTimeout(() => notifications.hide(), 3000);
-        } catch (err: any) {
-            setError(err.response?.data?.message || `Failed to ${isEdit ? 'update' : 'add'} transaction`);
+        } catch (err) {
+            const message = axios.isAxiosError<{ message?: string }>(err)
+                ? err.response?.data?.message
+                : undefined;
+            setError(message || `Failed to ${isEdit ? 'update' : 'add'} transaction`);
             notifications.show({ type: 'error', message: 'Failed to Save' });
             sounds.playThud();
         } finally {
@@ -167,178 +170,204 @@ export function AddTransactionModal({ isOpen, onClose, onSuccess, transaction }:
         }
     };
 
+    const finalCategory = isAddingCategory ? newCategory.trim() : category;
+    const canSubmit = Boolean(amount.trim() && finalCategory && date && !isLoading);
+    const activeSegmentColor = type === "expense"
+        ? "text-rose-400"
+        : type === "income"
+            ? "text-emerald-400"
+            : "text-violet-400";
+    const submitColors = type === "expense"
+        ? "bg-rose-700 hover:bg-rose-600 disabled:bg-rose-950/70"
+        : type === "income"
+            ? "bg-emerald-700 hover:bg-emerald-600 disabled:bg-emerald-950/70"
+            : "bg-violet-700 hover:bg-violet-600 disabled:bg-violet-950/70";
+
     return (
-        <Dialog open={isOpen} onOpenChange={onClose}>
-            <DialogContent className="sm:max-w-[425px] w-[95vw] p-4 sm:p-6 rounded-xl">
+        <Dialog open={isOpen} onOpenChange={(open) => { if (!open) onClose(); }}>
+            <DialogContent
+                showCloseButton={false}
+                className="bottom-0 left-0 top-auto max-h-[92vh] w-full max-w-none translate-x-0 translate-y-0 overflow-y-auto rounded-t-3xl border-0 bg-white p-5 pb-7 text-zinc-950 sm:bottom-auto sm:left-1/2 sm:top-1/2 sm:max-w-[480px] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-3xl dark:bg-[#151517] dark:text-zinc-100"
+            >
                 <DialogHeader>
-                    <DialogTitle>{isEdit ? 'Edit Transaction' : 'Add Transaction'}</DialogTitle>
-                    <DialogDescription>
-                        {isEdit ? 'Modify the details of your transaction' : 'Log a new income or expense'}
-                    </DialogDescription>
+                    <div className="mb-1 flex items-center justify-between">
+                        <div>
+                            <div className="mx-auto mb-5 h-1 w-10 rounded-full bg-zinc-300 dark:bg-zinc-700 sm:hidden" />
+                            <DialogTitle className="text-lg font-bold">
+                                {isEdit ? "Edit transaction" : "New transaction"}
+                            </DialogTitle>
+                        </div>
+                        <button
+                            type="button"
+                            aria-label="Close"
+                            onClick={onClose}
+                            className="flex h-10 w-10 items-center justify-center rounded-full text-zinc-500 transition hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                        >
+                            <X className="h-5 w-5" />
+                        </button>
+                    </div>
                 </DialogHeader>
 
-                <form onSubmit={handleSubmit} className="space-y-5 mt-2">
-                    {error && <div className="text-sm font-medium text-destructive">{error}</div>}
-
+                <form onSubmit={handleSubmit}>
                     {!isEdit && (
-                        <div className="flex bg-zinc-100 dark:bg-zinc-900 rounded-lg p-1">
-                            <button
-                                type="button"
-                                className={`flex-1 py-2 rounded-md text-sm font-medium transition-all ${type === 'expense' ? 'bg-white shadow-sm dark:bg-zinc-800 text-rose-600 dark:text-rose-500' : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100'}`}
-                                onClick={() => { setType('expense'); setCategory(''); setIsAddingCategory(false); }}
-                            >
-                                Expense
-                            </button>
-                            <button
-                                type="button"
-                                className={`flex-1 py-2 rounded-md text-sm font-medium transition-all ${type === 'income' ? 'bg-white shadow-sm dark:bg-zinc-800 text-emerald-600 dark:text-emerald-500' : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100'}`}
-                                onClick={() => { setType('income'); setCategory(''); setIsAddingCategory(false); }}
-                            >
-                                Income
-                            </button>
-                            <button
-                                type="button"
-                                className={`flex-1 py-2 rounded-md text-sm font-medium transition-all ${type === 'investment' ? 'bg-white shadow-sm dark:bg-zinc-800 text-purple-600 dark:text-purple-500' : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100'}`}
-                                onClick={() => { setType('investment'); setCategory(''); setIsAddingCategory(false); }}
-                            >
-                                Invest
-                            </button>
+                        <div className="mt-2 grid grid-cols-3 gap-1 rounded-2xl bg-zinc-100 p-1 dark:bg-[#0f0f11]">
+                            {(["expense", "income", "investment"] as const).map((transactionType) => (
+                                <button
+                                    key={transactionType}
+                                    type="button"
+                                    aria-pressed={type === transactionType}
+                                    onClick={() => {
+                                        setType(transactionType);
+                                        setCategory("");
+                                        setIsAddingCategory(false);
+                                        setNewCategory("");
+                                    }}
+                                    className={`h-10 rounded-xl text-sm font-medium transition ${
+                                        type === transactionType
+                                            ? `bg-zinc-200 shadow-sm dark:bg-[#29292d] ${activeSegmentColor}`
+                                            : "text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200"
+                                    }`}
+                                >
+                                    {transactionType === "investment" ? "Invest" : transactionType === "income" ? "Income" : "Expense"}
+                                </button>
+                            ))}
                         </div>
                     )}
 
-                    <div className="space-y-2 group/amount">
-                        <div className="flex justify-between items-center">
-                            <Label htmlFor="amount" className="text-zinc-500">Amount (₹)</Label>
-                            <div className="flex flex-col items-end">
-                                {predictedAmount && !amount && (
-                                    <span className="text-[10px] text-zinc-400 animate-pulse">Suggested: ₹{predictedAmount}</span>
-                                )}
-                                {amount && (evaluateMath(amount) !== null && evaluateMath(amount) !== parseFloat(amount)) && (
-                                    <span className="text-[10px] text-blue-500 font-medium tracking-tight">Result: ₹{evaluateMath(amount)?.toLocaleString('en-IN')}</span>
-                                )}
-                            </div>
-                        </div>
-
-                        {/* Math Accessory Bar (Visible on mobile keyboard lack of operators) */}
-                        <div className="flex gap-2 pb-1 overflow-x-auto no-scrollbar">
-                            {['+', '-', '*', '/'].map((op) => (
-                                <Button
-                                    key={op}
-                                    type="button"
-                                    variant="outline"
-                                    size="sm"
-                                    className="h-8 w-10 flex-shrink-0 border-zinc-200 dark:border-zinc-800 bg-zinc-50/50 dark:bg-zinc-900/50 text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800"
-                                    onClick={() => {
-                                        hapticLight();
-                                        setAmount((prev: string) => prev + op);
-                                    }}
-                                >
-                                    {op === '*' ? '×' : op === '/' ? '÷' : op}
-                                </Button>
-                            ))}
-                        </div>
-
-                        <Input
-                            id="amount"
-                            type="text"
-                            inputMode="decimal"
-                            placeholder={predictedAmount ? predictedAmount.toString() : "0.00"}
-                            value={amount}
-                            onChange={(e) => setAmount(e.target.value)}
-                            onBlur={() => {
-                                const result = evaluateMath(amount);
-                                if (result !== null) setAmount(result.toString());
-                            }}
-                            className="text-3xl h-14 font-semibold px-4 placeholder:text-zinc-300 dark:placeholder:text-zinc-700 bg-white dark:bg-zinc-950 border-zinc-200 dark:border-zinc-800"
-                            required
-                            autoFocus={isEdit}
-                        />
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-4">
-                        <div className="space-y-2">
-                            <Label htmlFor="category" className="text-zinc-500">Category</Label>
-                            {isAddingCategory ? (
-                                <div className="flex gap-1">
-                                    <Input
-                                        placeholder="New Category"
-                                        value={newCategory}
-                                        onChange={(e) => setNewCategory(e.target.value)}
-                                        className="h-12"
-                                        autoFocus
-                                        disabled={isEdit}
-                                    />
-                                    <Button
-                                        type="button"
-                                        variant="outline"
-                                        size="sm"
-                                        className="h-12 px-2"
-                                        onClick={() => setIsAddingCategory(false)}
-                                        disabled={isEdit}
-                                    >
-                                        ✕
-                                    </Button>
-                                </div>
-                            ) : (
-                                <Select value={category} onValueChange={(v) => {
-                                    if (v === 'ADD_NEW') {
-                                        setIsAddingCategory(true);
-                                    } else {
-                                        setCategory(v);
-                                    }
-                                }} required disabled={isEdit}>
-                                    <SelectTrigger className="h-12 text-sm disabled:opacity-80">
-                                        <SelectValue placeholder="Select one" />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                        {CATEGORIES[type].map(c => (
-                                            <SelectItem key={c} value={c}>{c}</SelectItem>
-                                        ))}
-                                        <div className="h-px bg-zinc-100 dark:bg-zinc-800 my-1" />
-                                        <SelectItem value="ADD_NEW" className="text-primary font-medium">
-                                            + Add New
-                                        </SelectItem>
-                                    </SelectContent>
-                                </Select>
-                            )}
-                        </div>
-
-                        <div className="space-y-2">
-                            <Label htmlFor="date" className="text-zinc-500">Date</Label>
-                            <Input
-                                id="date"
-                                type="date"
-                                value={date}
-                                onChange={(e) => setDate(e.target.value)}
-                                className="h-12 text-sm disabled:opacity-80"
+                    <div className="my-5 flex flex-col items-center">
+                        <label htmlFor="amount" className="text-xs text-zinc-500 dark:text-zinc-400">Amount</label>
+                        <div className="mt-1 flex items-center gap-2">
+                            <span className="text-[30px] text-zinc-400">₹</span>
+                            <input
+                                id="amount"
+                                type="text"
+                                inputMode="decimal"
+                                placeholder={predictedAmount ? predictedAmount.toString() : "0"}
+                                value={amount}
+                                onChange={(e) => setAmount(e.target.value)}
+                                onBlur={() => {
+                                    const result = evaluateMath(amount);
+                                    if (result !== null) setAmount(result.toString());
+                                }}
+                                className="w-36 bg-transparent text-center text-[44px] font-semibold leading-none outline-none placeholder:text-zinc-400 dark:placeholder:text-zinc-600"
                                 required
-                                disabled={isEdit}
+                                autoFocus={isEdit}
                             />
                         </div>
+                        <p className="mt-3 text-center text-xs text-zinc-500 dark:text-zinc-400">
+                            Tip: you can type sums like 250+120
+                        </p>
+                        {predictedAmount && !amount && (
+                            <span className="mt-1 text-[10px] text-zinc-400">Suggested: ₹{predictedAmount}</span>
+                        )}
+                        {amount && evaluateMath(amount) !== null && evaluateMath(amount) !== parseFloat(amount) && (
+                            <span className="mt-1 text-[10px] font-medium text-blue-500">
+                                Result: ₹{evaluateMath(amount)?.toLocaleString("en-IN")}
+                            </span>
+                        )}
                     </div>
 
-                    <div className="space-y-2">
-                        <Label htmlFor="description" className="text-zinc-500">Description (Optional)</Label>
-                        <Input
-                            id="description"
-                            placeholder="What was this for?"
-                            value={description}
-                            onChange={(e) => setDescription(e.target.value)}
-                            className="h-12 disabled:opacity-80"
+                    <div className="mb-2 flex items-center justify-between">
+                        <span className="text-[11px] font-bold tracking-[0.08em] text-zinc-500">CATEGORY</span>
+                        {category && <span className="max-w-[55%] truncate text-xs text-zinc-500">{category}</span>}
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                        {CATEGORIES[type].map((item) => (
+                            <button
+                                key={item}
+                                type="button"
+                                aria-pressed={category === item && !isAddingCategory}
+                                disabled={isEdit}
+                                onClick={() => {
+                                    setCategory(item);
+                                    setIsAddingCategory(false);
+                                    setNewCategory("");
+                                }}
+                                className={`h-10 rounded-full border px-3.5 text-[13px] transition disabled:cursor-not-allowed disabled:opacity-70 ${
+                                    category === item && !isAddingCategory
+                                        ? `border-transparent bg-zinc-200 dark:bg-[#29292d] ${activeSegmentColor}`
+                                        : "border-zinc-200 text-zinc-700 hover:bg-zinc-100 dark:border-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                                }`}
+                            >
+                                {item}
+                            </button>
+                        ))}
+                        <button
+                            type="button"
+                            disabled={isEdit}
+                            onClick={() => {
+                                setIsAddingCategory(true);
+                                setCategory("");
+                            }}
+                            className={`h-10 rounded-full border px-3.5 text-[13px] text-zinc-600 transition hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-70 dark:border-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-800 ${
+                                isAddingCategory ? "border-zinc-400 dark:border-zinc-600" : "border-zinc-200"
+                            }`}
+                        >
+                            + New
+                        </button>
+                    </div>
+
+                    {isAddingCategory && (
+                        <input
+                            id="new-category"
+                            value={newCategory}
+                            onChange={(e) => setNewCategory(e.target.value)}
+                            placeholder="New category"
+                            autoFocus
+                            className="mt-3 h-11 w-full rounded-xl border border-zinc-200 bg-transparent px-3 text-sm outline-none focus:border-zinc-400 dark:border-zinc-700 dark:focus:border-zinc-500"
+                        />
+                    )}
+
+                    <div className="mt-5 grid grid-cols-[1fr_auto] gap-2">
+                        <input
+                            id="date"
+                            type="date"
+                            value={date}
+                            onChange={(e) => setDate(e.target.value)}
+                            className="h-11 min-w-0 rounded-xl border border-zinc-200 bg-transparent px-3 text-sm outline-none disabled:opacity-60 dark:border-zinc-800"
+                            required
                             disabled={isEdit}
                         />
+                        <button
+                            type="button"
+                            aria-expanded={isNoteOpen}
+                            onClick={() => setIsNoteOpen((open) => !open)}
+                            className="h-11 rounded-full border border-zinc-200 px-4 text-sm font-medium text-zinc-700 transition hover:bg-zinc-100 dark:border-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                        >
+                            {description ? "Edit note" : "+ Note"}
+                        </button>
                     </div>
 
-                    <Button
+                    {isNoteOpen && (
+                        <input
+                            id="description"
+                            value={description}
+                            onChange={(e) => setDescription(e.target.value)}
+                            placeholder="Add a note"
+                            className="mt-3 h-11 w-full rounded-xl border border-zinc-200 bg-transparent px-3 text-sm outline-none disabled:opacity-60 dark:border-zinc-800"
+                            disabled={isEdit}
+                        />
+                    )}
+
+                    {error && <p role="alert" className="mt-3 text-sm font-medium text-rose-500">{error}</p>}
+
+                    <button
                         type="submit"
-                        className={`w-full h-12 text-base font-semibold ${type === 'expense' ? 'bg-rose-600 hover:bg-rose-700 text-white' : type === 'income' ? 'bg-emerald-600 hover:bg-emerald-700 text-white' : 'bg-purple-600 hover:bg-purple-700 text-white'}`}
-                        disabled={isLoading}
+                        disabled={!canSubmit}
+                        className={`mt-5 flex h-12 w-full items-center justify-center rounded-xl text-sm font-semibold text-white transition disabled:cursor-not-allowed disabled:text-white/50 ${submitColors}`}
                     >
-                        {isLoading ? <Loader2 className="w-5 h-5 animate-spin" /> :
-                            isEdit ? `Update ${type === 'income' ? 'Income' : type === 'expense' ? 'Expense' : 'Investment'}` :
-                                `Save ${type === 'income' ? 'Income' : type === 'expense' ? 'Expense' : 'Investment'}`
-                        }
-                    </Button>
+                        {isLoading ? (
+                            <Loader2 className="h-5 w-5 animate-spin" />
+                        ) : !amount.trim() ? (
+                            "Enter an amount"
+                        ) : !finalCategory ? (
+                            "Choose a category"
+                        ) : isEdit ? (
+                            "Save changes"
+                        ) : (
+                            "Add transaction"
+                        )}
+                    </button>
                 </form>
             </DialogContent>
         </Dialog>
