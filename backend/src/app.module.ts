@@ -17,6 +17,7 @@ import { EventsModule } from './events/events.module';
 import { LiquidFundsModule } from './liquid-funds/liquid-funds.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { TripExpensesModule } from './trip-expenses/trip-expenses.module';
+import { IndmoneyModule } from './integrations/indmoney/indmoney.module';
 
 @Module({
   imports: [
@@ -51,6 +52,7 @@ import { TripExpensesModule } from './trip-expenses/trip-expenses.module';
     EventsModule,
     LiquidFundsModule,
     NotificationsModule,
+    IndmoneyModule,
   ],
   controllers: [AppController],
   providers: [AppService],

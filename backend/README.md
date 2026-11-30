@@ -35,6 +35,17 @@ $ npm install
 
 Trip workspaces and their expenses are stored in the `trip_expense_logs` MongoDB collection in the database configured by the existing `MONGODB_URI`. The collection is created by MongoDB when the first trip is saved. Trip endpoints are authenticated under `/trip-expenses`.
 
+## INDmoney MCP connection
+
+The backend acts only as an MCP client and uses the official INDmoney endpoint. The integration is disabled by default. To enable the connection:
+
+1. Set `INDMONEY_MCP_ENABLED=true`.
+2. Set `INDMONEY_REDIRECT_URI` to the exact public backend callback URL ending in `/integrations/indmoney/callback`. Use HTTPS in production; local development may use the backend's localhost URL.
+3. Generate a unique encryption key with the command shown in `.env.example` and store it as `INTEGRATION_ENCRYPTION_KEY` in the backend's secret manager. Do not commit the key or put it in Vercel frontend variables.
+4. Restart the backend. On the first Connect action, the official MCP SDK discovers INDmoney's published OAuth metadata and dynamically registers the Expensify client with the configured callback. The user then signs in directly with INDmoney. Expensify requests only the published `portfolio:read` scope.
+
+The backend encrypts OAuth tokens, PKCE state, dynamically registered client information, and the latest fetched holdings snapshot before storing them in MongoDB. The callback validates the one-time OAuth state and issuer. **Sync Now** calls only the fixed `networth_holdings` MCP tool for the signed-in user's account, using asset types advertised in that tool's input schema. It requires the tool's `readOnlyHint` and rejects a destructive hint; it never accepts arbitrary tool names, never passes `family_member`, and never calls `save_analysis` or any trade/order/write tool. The authenticated `GET /integrations/indmoney/snapshot` endpoint returns normalized values from that saved snapshot to the same user. It also unwraps JSON and text-wrapped MCP responses; unrecognized payloads include only a non-sensitive response-shape hint. The Portfolio page displays recognized holdings separately from manual entries, while its headline value, invested amount, return, and ROI use the latest sync across all returned asset types.
+
 ## Compile and run the project
 
 ```bash

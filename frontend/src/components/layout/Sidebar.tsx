@@ -16,6 +16,7 @@ import {
     HandCoins,
     DollarSign,
     Settings,
+    Plug,
     Plane
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -31,6 +32,7 @@ const navItems = [
     { href: '/trips', label: 'Trip expenses', icon: Plane },
     { href: '/liquid-funds', label: 'Liquid Funds', icon: DollarSign },
     { href: '/settings/notifications', label: 'Notifications', icon: Settings },
+    { href: '/settings/integrations', label: 'Integrations', icon: Plug },
     //{ href: '/budgets', label: 'Budgets', icon: PieChart },
 ];
 
