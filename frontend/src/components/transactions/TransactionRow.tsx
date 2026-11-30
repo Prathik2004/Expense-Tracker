@@ -58,19 +58,6 @@ export function TransactionRow({ transaction, onDelete, onCopy, onEdit }: Transa
 
     return (
         <div className="relative overflow-hidden border-b border-zinc-100 bg-zinc-50 last:border-0 dark:border-zinc-800 dark:bg-zinc-900/50">
-            {/* Background Actions */}
-            <div className="absolute inset-x-0 top-0 flex h-[68px] items-center justify-between px-6">
-                <div className="flex items-center text-blue-500">
-                    <Copy className="w-5 h-5 mr-2" />
-                    <span className="text-xs font-bold uppercase tracking-wider">Copy</span>
-                </div>
-                <div className="flex items-center text-rose-500">
-                    <span className="text-xs font-bold uppercase tracking-wider mr-2">Delete</span>
-                    <Trash2 className="w-5 h-5" />
-                </div>
-            </div>
-
-            {/* Foreground Content */}
             <motion.div
                 drag="x"
                 dragConstraints={{ left: -100, right: 100 }}
