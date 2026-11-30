@@ -278,6 +278,16 @@ describe('INDmoney holdings sync', () => {
           },
         },
         {
+          assetType: 'US_ETF',
+          result: {
+            asset_summary: {
+              total_value_usd: 100,
+              invested_usd: 95,
+            },
+            holdings: [],
+          },
+        },
+        {
           assetType: 'BOND',
           result: {
             content: [{ type: 'text', text: 'Not structured JSON' }],
@@ -295,12 +305,13 @@ describe('INDmoney holdings sync', () => {
     const snapshot = await service.getHoldingsSnapshot('user-id');
 
     expect(decrypt).toHaveBeenCalledWith(encryptedHoldingsSnapshot);
-    expect(snapshot?.portfolioValueInr).toBe(9750);
-    expect(snapshot?.investedInr).toBe(9200);
-    expect(snapshot?.returnInr).toBe(550);
+    expect(snapshot?.portfolioValueInr).toBe(18050);
+    expect(snapshot?.investedInr).toBe(17085);
+    expect(snapshot?.returnInr).toBe(965);
     expect(snapshot?.assets[0]).toEqual({
       assetType: 'US_STOCK',
       dataAvailable: true,
+      allocationValueInr: 8250,
       totalValueInr: 8250,
       investedInr: 8000,
       totalValueUsd: 100,
@@ -317,6 +328,7 @@ describe('INDmoney holdings sync', () => {
     expect(snapshot?.assets[1]).toEqual({
       assetType: 'MF',
       dataAvailable: true,
+      allocationValueInr: 1500,
       totalValueInr: 1500,
       investedInr: 1200,
       holdings: [
@@ -327,8 +339,9 @@ describe('INDmoney holdings sync', () => {
         },
       ],
     });
-    expect(snapshot?.assets[2].dataAvailable).toBe(false);
-    expect(snapshot?.assets[2].responseShape).toContain('object.content');
+    expect(snapshot?.assets[2].allocationValueInr).toBe(8300);
+    expect(snapshot?.assets[3].dataAvailable).toBe(false);
+    expect(snapshot?.assets[3].responseShape).toContain('object.content');
   });
 });
 

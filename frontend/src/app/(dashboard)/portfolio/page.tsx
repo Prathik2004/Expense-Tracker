@@ -4,29 +4,19 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import api from "@/lib/api";
 import {
-  ArrowRight,
+  ChevronDown,
   Eye,
   EyeOff,
   Loader2,
   PieChart,
   Plus,
   RefreshCw,
-  TrendingUp,
 } from "lucide-react";
-import { UpdateValuationModal } from "@/components/dashboard/UpdateValuationModal";
-import { LogInvestedValuesForm } from "@/components/portfolio/LogInvestedValuesForm";
+import { AddTransactionModal } from "@/components/transactions/AddTransactionModal";
 
 interface Holding {
   category: string;
   amount: number;
-}
-
-interface InvestmentTransaction {
-  _id: string;
-  date: string;
-  amount: number;
-  category: string;
-  description?: string;
 }
 
 interface PortfolioSummary {
@@ -51,6 +41,7 @@ interface IndmoneySyncedAsset {
   assetType: string;
   dataAvailable: boolean;
   responseShape?: string;
+  allocationValueInr?: number;
   totalValueInr?: number;
   investedInr?: number;
   totalValueUsd?: number;
@@ -66,6 +57,8 @@ interface IndmoneySnapshot {
   returnInr?: number;
 }
 
+const INVESTMENT_DRAFT = { type: "investment" as const };
+
 function getAssetTypeLabel(assetType: string): string {
   const labels: Record<string, string> = {
     IND_STOCK: "Indian Stocks",
@@ -77,7 +70,6 @@ function getAssetTypeLabel(assetType: string): string {
     FD: "Fixed Deposits",
     RE: "Real Estate",
     AIF: "Alternative Investment Funds",
-    PMS: "Portfolio Management Services",
     PPF: "Public Provident Fund",
   };
   return labels[assetType] ?? assetType.replaceAll("_", " ");
@@ -123,11 +115,11 @@ function getAssetRoi(asset: IndmoneySyncedAsset): number | undefined {
 
 export default function PortfolioPage() {
   const [summary, setSummary] = useState<PortfolioSummary | null>(null);
-  const [investments, setInvestments] = useState<InvestmentTransaction[]>([]);
   const [indmoneySnapshot, setIndmoneySnapshot] =
     useState<IndmoneySnapshot | null>(null);
   const [isLoading, setIsLoading] = useState(true);
-  const [isValuationOpen, setIsValuationOpen] = useState(false);
+  const [isInvestmentModalOpen, setIsInvestmentModalOpen] = useState(false);
+  const [isSyncing, setIsSyncing] = useState(false);
   const [isVisible, setIsVisible] = useState(true);
   const [error, setError] = useState("");
   const [indmoneyError, setIndmoneyError] = useState("");
@@ -137,14 +129,8 @@ export default function PortfolioPage() {
     setError("");
     setIndmoneyError("");
     try {
-      const [summaryRes, txRes] = await Promise.all([
-        api.get<PortfolioSummary>("/portfolio"),
-        api.get<{ data: InvestmentTransaction[] }>(
-          "/transactions?type=investment&limit=10",
-        ),
-      ]);
+      const summaryRes = await api.get<PortfolioSummary>("/portfolio");
       setSummary(summaryRes.data);
-      setInvestments(txRes.data.data);
     } catch (err) {
       console.error("Failed to fetch portfolio data", err);
       setError("Portfolio data could not be loaded. Please try again.");
@@ -163,6 +149,22 @@ export default function PortfolioPage() {
       );
     } finally {
       setIsLoading(false);
+    }
+  };
+
+  const syncPortfolio = async () => {
+    setIsSyncing(true);
+    setIndmoneyError("");
+    try {
+      await api.post("/integrations/indmoney/sync");
+      await fetchData();
+    } catch (err) {
+      console.error("Failed to sync INDmoney portfolio", err);
+      setIndmoneyError(
+        "INDmoney sync failed. Check the integration connection and try again.",
+      );
+    } finally {
+      setIsSyncing(false);
     }
   };
 
@@ -212,13 +214,30 @@ export default function PortfolioPage() {
     ? (indmoneySnapshot?.returnInr ?? portfolioValue - totalInvested)
     : 0;
   const roi = hasReturn ? (absoluteGain / totalInvested) * 100 : 0;
-  const totalHoldings = holdings.reduce(
+  const hasSyncedAllocation = Boolean(
+    indmoneySnapshot?.assets.some(
+      (asset) => asset.allocationValueInr !== undefined,
+    ),
+  );
+  const allocationHoldings = hasSyncedAllocation
+    ? (indmoneySnapshot?.assets ?? []).flatMap((asset) =>
+        asset.allocationValueInr !== undefined
+          ? [
+              {
+                category: getAssetTypeLabel(asset.assetType),
+                amount: asset.allocationValueInr,
+              },
+            ]
+          : [],
+      )
+    : holdings;
+  const totalAllocation = allocationHoldings.reduce(
     (total, holding) => total + holding.amount,
     0,
   );
 
   return (
-    <div className="mx-auto w-full max-w-5xl space-y-5 pb-24 md:pb-8">
+    <div className="mx-auto flex w-full max-w-5xl flex-col gap-5 pb-24 md:pb-8">
       <header className="flex items-center justify-between gap-4">
         <div>
           <h1 className="text-[28px] font-bold leading-tight tracking-tight">
@@ -228,18 +247,6 @@ export default function PortfolioPage() {
             Your investments at a glance
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() =>
-            document
-              .getElementById("portfolio-log-form")
-              ?.scrollIntoView({ behavior: "smooth", block: "center" })
-          }
-          className="inline-flex h-11 shrink-0 items-center gap-1.5 rounded-xl bg-zinc-900 px-4 text-sm font-semibold text-white transition hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-white"
-        >
-          <Plus className="h-4 w-4" />
-          Log
-        </button>
       </header>
 
       {error && (
@@ -251,7 +258,7 @@ export default function PortfolioPage() {
         </div>
       )}
 
-      <section className="overflow-hidden rounded-2xl border border-emerald-200/70 bg-white shadow-sm dark:border-emerald-900/50 dark:bg-zinc-900/70">
+      <section className="order-2 overflow-hidden rounded-2xl border border-emerald-200/70 bg-white shadow-sm dark:border-emerald-900/50 dark:bg-zinc-900/70">
         <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-4">
           <div>
             <h2 className="text-base font-semibold">
@@ -291,16 +298,16 @@ export default function PortfolioPage() {
                 Last synced{" "}
                 {new Date(indmoneySnapshot.syncedAt).toLocaleString()}
               </p>
-              <div className="grid gap-3 sm:grid-cols-2">
+              <div className="grid gap-3">
                 {indmoneySnapshot.assets.map((asset) => {
                   const roi = getAssetRoi(asset);
                   return (
-                    <article
+                    <details
                       key={asset.assetType}
-                      className="overflow-hidden rounded-xl border border-zinc-200/80 dark:border-zinc-700"
+                      className="group overflow-hidden rounded-xl border border-zinc-200/80 dark:border-zinc-700"
                     >
-                      <div className="flex flex-wrap items-start justify-between gap-3 p-3">
-                        <div>
+                      <summary className="grid cursor-pointer list-none grid-cols-[minmax(0,1fr)_minmax(92px,auto)_minmax(52px,auto)_16px] items-center gap-3 p-3 [&::-webkit-details-marker]:hidden">
+                        <div className="min-w-0">
                           <h3 className="text-sm font-semibold">
                             {getAssetTypeLabel(asset.assetType)}
                           </h3>
@@ -311,39 +318,31 @@ export default function PortfolioPage() {
                               : "holdings"}
                           </p>
                         </div>
-                        <div className="text-right">
+                        <div className="min-w-0 text-right">
+                          <p className="text-[10px] text-zinc-500 dark:text-zinc-400">
+                            Current value
+                          </p>
                           {asset.totalValueInr !== undefined && (
-                            <p className="text-sm font-semibold">
+                            <p className="whitespace-nowrap text-xs font-semibold sm:text-sm">
                               {isVisible
                                 ? formatCurrency(asset.totalValueInr)
                                 : "••••••"}
                             </p>
                           )}
                           {asset.totalValueUsd !== undefined && (
-                            <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
+                            <p className="mt-0.5 whitespace-nowrap text-[11px] text-zinc-500 dark:text-zinc-400">
                               {isVisible
                                 ? formatUsd(asset.totalValueUsd)
                                 : "••••••"}
                             </p>
                           )}
-                          {asset.investedInr !== undefined && (
-                            <p className="mt-1 text-[11px] text-zinc-500 dark:text-zinc-400">
-                              Invested{" "}
-                              {isVisible
-                                ? formatCurrency(asset.investedInr)
-                                : "••••••"}
-                            </p>
-                          )}
-                          {asset.investedUsd !== undefined && (
-                            <p className="mt-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">
-                              Invested{" "}
-                              {isVisible
-                                ? formatUsd(asset.investedUsd)
-                                : "••••••"}
-                            </p>
-                          )}
+                        </div>
+                        <div className="text-right">
+                          <p className="text-[10px] text-zinc-500 dark:text-zinc-400">
+                            ROI
+                          </p>
                           <p
-                            className={`mt-0.5 text-[11px] font-medium ${
+                            className={`whitespace-nowrap text-xs font-medium ${
                               roi === undefined
                                 ? "text-zinc-500 dark:text-zinc-400"
                                 : roi >= 0
@@ -351,7 +350,6 @@ export default function PortfolioPage() {
                                   : "text-rose-600 dark:text-rose-400"
                             }`}
                           >
-                            ROI{" "}
                             {isVisible && roi !== undefined
                               ? `${roi >= 0 ? "+" : ""}${roi.toFixed(2)}%`
                               : isVisible
@@ -359,65 +357,140 @@ export default function PortfolioPage() {
                                 : "••••"}
                           </p>
                         </div>
-                      </div>
-                      {asset.holdings.length > 0 ? (
-                        <div className="border-t border-zinc-100 dark:border-zinc-800">
-                          {asset.holdings.slice(0, 20).map((holding, index) => (
-                            <div
-                              key={`${asset.assetType}-${holding.investmentCode ?? holding.label}-${index}`}
-                              className={`flex items-center justify-between gap-3 px-3 py-2.5 ${index ? "border-t border-zinc-100 dark:border-zinc-800" : ""}`}
-                            >
-                              <div className="min-w-0">
-                                <p className="truncate text-xs font-medium">
-                                  {holding.label}
-                                </p>
-                                {holding.broker && (
-                                  <p className="mt-0.5 truncate text-[11px] text-zinc-500 dark:text-zinc-400">
-                                    {holding.broker}
-                                  </p>
-                                )}
-                              </div>
-                              <div className="shrink-0 text-right text-xs font-semibold">
-                                {holding.marketValueInr !== undefined && (
-                                  <p>
-                                    {isVisible
-                                      ? formatCurrency(holding.marketValueInr)
-                                      : "••••••"}
-                                  </p>
-                                )}
-                                {holding.currentValueUsd !== undefined && (
-                                  <p className="mt-0.5 text-zinc-500 dark:text-zinc-400">
-                                    {isVisible
-                                      ? formatUsd(holding.currentValueUsd)
-                                      : "••••••"}
-                                  </p>
-                                )}
-                              </div>
-                            </div>
-                          ))}
-                          {asset.holdings.length > 20 && (
-                            <p className="border-t border-zinc-100 px-3 py-2 text-[11px] text-zinc-500 dark:border-zinc-800 dark:text-zinc-400">
-                              Showing 20 of {asset.holdings.length} holdings.
-                            </p>
-                          )}
-                        </div>
-                      ) : !asset.dataAvailable ? (
-                        <p className="border-t border-zinc-100 px-3 py-2.5 text-xs text-amber-700 dark:border-zinc-800 dark:text-amber-300">
-                          INDmoney returned a response format that could not be
-                          displayed.
-                          {asset.responseShape && (
-                            <span className="mt-1 block text-[11px] opacity-80">
-                              Response shape: {asset.responseShape}
+                        <ChevronDown className="h-4 w-4 shrink-0 text-zinc-400 transition-transform group-open:rotate-180" />
+                      </summary>
+                      <div className="border-t border-zinc-100 dark:border-zinc-800">
+                        {(asset.investedInr !== undefined ||
+                          asset.investedUsd !== undefined) && (
+                          <div className="grid grid-cols-[minmax(0,1fr)_minmax(92px,auto)_minmax(52px,auto)_16px] items-center gap-3 px-3 py-2.5 text-xs">
+                            <span className="text-zinc-500 dark:text-zinc-400">
+                              Invested
                             </span>
-                          )}
-                        </p>
-                      ) : asset.totalValueInr === undefined &&
-                        asset.totalValueUsd === undefined ? (
-                        <p className="border-t border-zinc-100 px-3 py-2.5 text-xs text-zinc-500 dark:border-zinc-800 dark:text-zinc-400">
-                          No holdings or category value returned.
-                        </p>
-                      ) : null}
-                    </article>
+                            <span className="text-right font-semibold">
+                              {asset.investedInr !== undefined &&
+                                (isVisible
+                                  ? formatCurrency(asset.investedInr)
+                                  : "••••••")}
+                              {asset.investedInr !== undefined &&
+                                asset.investedUsd !== undefined &&
+                                " · "}
+                              {asset.investedUsd !== undefined &&
+                                (isVisible
+                                  ? formatUsd(asset.investedUsd)
+                                  : "••••••")}
+                            </span>
+                            <span />
+                            <span />
+                          </div>
+                        )}
+                        {asset.holdings.length > 0 ? (
+                          <div className="overflow-x-auto">
+                            <table className="w-full min-w-[520px] table-fixed text-left text-xs">
+                              <thead>
+                                <tr className="border-t border-zinc-100 text-[11px] text-zinc-500 dark:border-zinc-800 dark:text-zinc-400">
+                                  <th className="w-[46%] px-3 py-2 font-medium">
+                                    Holding
+                                  </th>
+                                  <th className="w-[27%] px-3 py-2 text-right font-medium">
+                                    Invested
+                                  </th>
+                                  <th className="w-[27%] px-3 py-2 text-right font-medium">
+                                    Current value
+                                  </th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {asset.holdings
+                                  .slice(0, 20)
+                                  .map((holding, index) => (
+                                    <tr
+                                      key={`${asset.assetType}-${holding.investmentCode ?? holding.label}-${index}`}
+                                      className="border-t border-zinc-100 dark:border-zinc-800"
+                                    >
+                                      <td className="px-3 py-2.5">
+                                        <p className="truncate font-medium">
+                                          {holding.label}
+                                        </p>
+                                        {holding.broker && (
+                                          <p className="mt-0.5 truncate text-[11px] text-zinc-500 dark:text-zinc-400">
+                                            {holding.broker}
+                                          </p>
+                                        )}
+                                      </td>
+                                      <td className="px-3 py-2.5 text-right font-semibold">
+                                        {holding.investedAmountInr !==
+                                        undefined ? (
+                                          <p>
+                                            {isVisible
+                                              ? formatCurrency(
+                                                  holding.investedAmountInr,
+                                                )
+                                              : "••••••"}
+                                          </p>
+                                        ) : holding.investedValueUsd !==
+                                          undefined ? (
+                                          <p>
+                                            {isVisible
+                                              ? formatUsd(
+                                                  holding.investedValueUsd,
+                                                )
+                                              : "••••••"}
+                                          </p>
+                                        ) : (
+                                          "—"
+                                        )}
+                                      </td>
+                                      <td className="px-3 py-2.5 text-right font-semibold">
+                                        {holding.marketValueInr !==
+                                        undefined ? (
+                                          <p>
+                                            {isVisible
+                                              ? formatCurrency(
+                                                  holding.marketValueInr,
+                                                )
+                                              : "••••••"}
+                                          </p>
+                                        ) : holding.currentValueUsd !==
+                                          undefined ? (
+                                          <p>
+                                            {isVisible
+                                              ? formatUsd(
+                                                  holding.currentValueUsd,
+                                                )
+                                              : "••••••"}
+                                          </p>
+                                        ) : (
+                                          "—"
+                                        )}
+                                      </td>
+                                    </tr>
+                                  ))}
+                              </tbody>
+                            </table>
+                            {asset.holdings.length > 20 && (
+                              <p className="border-t border-zinc-100 px-3 py-2 text-[11px] text-zinc-500 dark:border-zinc-800 dark:text-zinc-400">
+                                Showing 20 of {asset.holdings.length} holdings.
+                              </p>
+                            )}
+                          </div>
+                        ) : !asset.dataAvailable ? (
+                          <p className="px-3 py-2.5 text-xs text-amber-700 dark:text-amber-300">
+                            INDmoney returned a response format that could not
+                            be displayed.
+                            {asset.responseShape && (
+                              <span className="mt-1 block text-[11px] opacity-80">
+                                Response shape: {asset.responseShape}
+                              </span>
+                            )}
+                          </p>
+                        ) : asset.totalValueInr === undefined &&
+                          asset.totalValueUsd === undefined ? (
+                          <p className="px-3 py-2.5 text-xs text-zinc-500 dark:text-zinc-400">
+                            No holdings or category value returned.
+                          </p>
+                        ) : null}
+                      </div>
+                    </details>
                   );
                 })}
               </div>
@@ -426,7 +499,7 @@ export default function PortfolioPage() {
         </div>
       </section>
 
-      <section className="relative overflow-hidden rounded-2xl border border-violet-200/70 bg-gradient-to-br from-violet-50 via-white to-indigo-50 p-5 shadow-sm dark:border-violet-900/50 dark:from-[#211b31] dark:via-zinc-900 dark:to-[#171a2a] sm:p-6">
+      <section className="order-1 relative overflow-hidden rounded-2xl border border-violet-200/70 bg-gradient-to-br from-violet-50 via-white to-indigo-50 p-5 shadow-sm dark:border-violet-900/50 dark:from-[#211b31] dark:via-zinc-900 dark:to-[#171a2a] sm:p-6">
         <div className="absolute -right-12 -top-16 h-48 w-48 rounded-full bg-violet-400/10 blur-3xl" />
         <div className="relative">
           <div className="flex items-start justify-between gap-3">
@@ -505,19 +578,20 @@ export default function PortfolioPage() {
           <div className="mt-5 flex flex-wrap gap-2">
             <button
               type="button"
-              onClick={() => setIsValuationOpen(true)}
-              className="inline-flex h-10 items-center gap-2 rounded-xl bg-violet-600 px-3.5 text-sm font-semibold text-white transition hover:bg-violet-700"
+              onClick={() => void syncPortfolio()}
+              disabled={isSyncing}
+              className="inline-flex h-10 items-center gap-2 rounded-xl bg-violet-600 px-3.5 text-sm font-semibold text-white transition hover:bg-violet-700 disabled:cursor-not-allowed disabled:opacity-60"
             >
-              <RefreshCw className="h-4 w-4" />
-              Update value
+              {isSyncing ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <RefreshCw className="h-4 w-4" />
+              )}
+              {isSyncing ? "Syncing..." : "Update value"}
             </button>
             <button
               type="button"
-              onClick={() =>
-                document
-                  .getElementById("portfolio-log-form")
-                  ?.scrollIntoView({ behavior: "smooth", block: "center" })
-              }
+              onClick={() => setIsInvestmentModalOpen(true)}
               className="inline-flex h-10 items-center gap-2 rounded-xl border border-zinc-200 bg-white/70 px-3.5 text-sm font-semibold text-zinc-700 transition hover:bg-white dark:border-zinc-700 dark:bg-zinc-900/60 dark:text-zinc-200 dark:hover:bg-zinc-800"
             >
               <Plus className="h-4 w-4" />
@@ -527,13 +601,15 @@ export default function PortfolioPage() {
         </div>
       </section>
 
-      <div className="grid items-start gap-4 lg:grid-cols-[0.9fr_1.1fr]">
+      <div className="order-3 grid gap-4">
         <section className="overflow-hidden rounded-2xl border border-zinc-200/80 bg-white shadow-sm dark:border-zinc-800 dark:bg-zinc-900/70">
           <div className="flex items-center justify-between gap-3 px-4 py-4">
             <div>
               <h2 className="text-base font-semibold">Asset allocation</h2>
               <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
-                Where your invested money sits
+                {hasSyncedAllocation
+                  ? "Based on latest INDmoney values, converted to INR"
+                  : "Based on recorded investment amounts"}
               </p>
             </div>
             <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-violet-50 text-violet-600 dark:bg-violet-950/40 dark:text-violet-300">
@@ -541,7 +617,7 @@ export default function PortfolioPage() {
             </div>
           </div>
           <div className="space-y-4 border-t border-zinc-100 px-4 py-4 dark:border-zinc-800">
-            {holdings.length === 0 ? (
+            {allocationHoldings.length === 0 ? (
               <div className="rounded-xl border border-dashed border-zinc-300 px-4 py-7 text-center dark:border-zinc-700">
                 <PieChart className="mx-auto mb-2 h-6 w-6 text-zinc-400" />
                 <p className="text-sm font-medium">No investments logged yet</p>
@@ -550,9 +626,9 @@ export default function PortfolioPage() {
                 </p>
               </div>
             ) : (
-              holdings.map((holding) => {
-                const percentage = totalHoldings
-                  ? (holding.amount / totalHoldings) * 100
+              allocationHoldings.map((holding) => {
+                const percentage = totalAllocation
+                  ? (holding.amount / totalAllocation) * 100
                   : 0;
                 return (
                   <div key={holding.category} className="space-y-2">
@@ -579,68 +655,13 @@ export default function PortfolioPage() {
             )}
           </div>
         </section>
-
-        <section className="overflow-hidden rounded-2xl border border-zinc-200/80 bg-white shadow-sm dark:border-zinc-800 dark:bg-zinc-900/70">
-          <div className="flex items-center justify-between gap-3 px-4 py-4">
-            <div>
-              <h2 className="text-base font-semibold">Recent investments</h2>
-              <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
-                Latest activity in your portfolio
-              </p>
-            </div>
-            <Link
-              href="/transactions"
-              className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-violet-600 hover:text-violet-700 dark:text-violet-300"
-            >
-              Activity <ArrowRight className="h-3.5 w-3.5" />
-            </Link>
-          </div>
-          <div className="border-t border-zinc-100 dark:border-zinc-800">
-            {investments.length === 0 ? (
-              <p className="px-4 py-8 text-center text-sm text-zinc-500">
-                No investments recorded yet.
-              </p>
-            ) : (
-              investments.map((investment, index) => (
-                <div
-                  key={investment._id}
-                  className={`flex min-h-[68px] items-center gap-3 px-4 py-3 ${index ? "border-t border-zinc-100 dark:border-zinc-800" : ""}`}
-                >
-                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-violet-50 text-violet-600 dark:bg-violet-950/40 dark:text-violet-300">
-                    <TrendingUp className="h-4 w-4" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-semibold">
-                      {investment.description || investment.category}
-                    </p>
-                    <p className="mt-0.5 truncate text-xs text-zinc-500 dark:text-zinc-400">
-                      {investment.category} ·{" "}
-                      {new Date(investment.date).toLocaleDateString("en-IN", {
-                        day: "numeric",
-                        month: "short",
-                        year: "numeric",
-                      })}
-                    </p>
-                  </div>
-                  <p className="shrink-0 text-sm font-semibold text-violet-600 dark:text-violet-300">
-                    +{formatCurrency(investment.amount)}
-                  </p>
-                </div>
-              ))
-            )}
-          </div>
-        </section>
       </div>
 
-      <section id="portfolio-log-form" className="scroll-mt-24">
-        <LogInvestedValuesForm onSuccess={fetchData} />
-      </section>
-
-      <UpdateValuationModal
-        isOpen={isValuationOpen}
-        onClose={() => setIsValuationOpen(false)}
-        onSuccess={fetchData}
-        currentValuation={portfolioValue}
+      <AddTransactionModal
+        isOpen={isInvestmentModalOpen}
+        onClose={() => setIsInvestmentModalOpen(false)}
+        onSuccess={() => void fetchData()}
+        transaction={INVESTMENT_DRAFT}
       />
     </div>
   );

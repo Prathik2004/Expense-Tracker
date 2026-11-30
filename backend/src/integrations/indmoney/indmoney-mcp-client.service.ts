@@ -95,6 +95,7 @@ export interface IndmoneyAssetSnapshot {
   assetType: string;
   dataAvailable: boolean;
   responseShape?: string;
+  allocationValueInr?: number;
   totalValueInr?: number;
   investedInr?: number;
   oneDayChangeInr?: number;
@@ -171,10 +172,18 @@ export class IndmoneyMcpClientService {
     }
 
     const assets = snapshot.assets.map(normalizeAssetSnapshot);
-    const totals = calculatePortfolioTotals(assets, this.getUsdToInrRate());
+    const usdToInrRate = this.getUsdToInrRate();
+    const assetsWithAllocationValue = assets.map((asset) => {
+      const allocationValueInr = getAssetValueInr(asset, usdToInrRate);
+      return {
+        ...asset,
+        ...(allocationValueInr !== undefined ? { allocationValueInr } : {}),
+      };
+    });
+    const totals = calculatePortfolioTotals(assets, usdToInrRate);
     return {
       syncedAt,
-      assets,
+      assets: assetsWithAllocationValue,
       ...(totals.portfolioValueInr !== undefined
         ? { portfolioValueInr: totals.portfolioValueInr }
         : {}),
@@ -1156,16 +1165,7 @@ function calculatePortfolioTotals(
       (asset.investedUsd !== undefined
         ? asset.investedUsd * usdToInrRate
         : undefined);
-    const valueInr =
-      summaryValueInr ??
-      (asset.totalValueUsd !== undefined
-        ? asset.totalValueUsd * usdToInrRate
-        : sumHoldingValues(
-            asset.holdings,
-            'marketValueInr',
-            'currentValueUsd',
-            usdToInrRate,
-          ));
+    const valueInr = getAssetValueInr(asset, usdToInrRate);
     if (valueInr !== undefined) {
       portfolioValueInr += valueInr;
       hasPortfolioValue = true;
@@ -1203,6 +1203,23 @@ function calculatePortfolioTotals(
     ...(hasInvestedValue ? { investedInr } : {}),
     ...(hasReturnValue ? { returnInr } : {}),
   };
+}
+
+function getAssetValueInr(
+  asset: IndmoneyAssetSnapshot,
+  usdToInrRate: number,
+): number | undefined {
+  return (
+    asset.totalValueInr ??
+    (asset.totalValueUsd !== undefined
+      ? asset.totalValueUsd * usdToInrRate
+      : sumHoldingValues(
+          asset.holdings,
+          'marketValueInr',
+          'currentValueUsd',
+          usdToInrRate,
+        ))
+  );
 }
 
 function sumHoldingValues(
