@@ -5,10 +5,10 @@ import api from "@/lib/api";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription, CardFooter } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
-import { AddGoalModal } from "@/components/goals/AddGoalModal";
+import { AddGoalModal, type GoalFormData } from "@/components/goals/AddGoalModal";
 import { AddLiquidFundModal } from "@/components/liquid-funds/AddLiquidFundModal";
 import { GoalDetailsModal } from "@/components/goals/GoalDetailsModal";
-import { Loader2, Plus, Target, Trash2, List, AlertTriangle, CheckCircle, Clock, Lock, Unlock, Check, Undo2 } from "lucide-react";
+import { Loader2, Plus, Target, Trash2, List, AlertTriangle, CheckCircle, Clock, Check, Undo2, Pencil } from "lucide-react";
 import { toast } from "sonner";
 import { motion, AnimatePresence } from "framer-motion";
 
@@ -16,6 +16,7 @@ export default function GoalsPage() {
     const [goals, setGoals] = useState<any[]>([]);
     const [isLoading, setIsLoading] = useState(true);
     const [isAddOpen, setIsAddOpen] = useState(false);
+    const [editingGoal, setEditingGoal] = useState<GoalFormData | null>(null);
     const [togglingGoalId, setTogglingGoalId] = useState<string | null>(null);
     const [celebration, setCelebration] = useState<"goal" | "invest" | null>(null);
 
@@ -107,6 +108,11 @@ export default function GoalsPage() {
         setIsDetailsOpen(true);
     };
 
+    const handleOpenEdit = (goal: GoalFormData) => {
+        setEditingGoal(goal);
+        setIsAddOpen(true);
+    };
+
     const handleFundsSuccess = (transactionType?: "INVEST" | "RETURN" | "WITHDRAW") => {
         fetchGoals();
         fetchSummary();
@@ -137,6 +143,13 @@ export default function GoalsPage() {
                 return { icon: Clock, color: 'text-blue-600 dark:text-blue-500', bg: 'bg-blue-100 dark:bg-blue-900/30', label: 'IN PROGRESS' };
         }
     };
+
+    const targetAmount = summary.totalTargets ?? 0;
+    const fundedAmount = summary.totalFunded ?? 0;
+    const remainingAmount = summary.stillRequired ?? 0;
+    const fundingProgress = targetAmount > 0
+        ? Math.min(100, (fundedAmount / targetAmount) * 100)
+        : 0;
 
     return (
         <div className="space-y-6">
@@ -186,14 +199,14 @@ export default function GoalsPage() {
                     </motion.div>
                 )}
             </AnimatePresence>
-            <div className="flex justify-between items-center">
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                 <div>
                     <h1 className="text-3xl font-bold tracking-tight">Financial Goals</h1>
                     <p className="text-zinc-500 dark:text-zinc-400 mt-1">
                         Track your savings targets.
                     </p>
                 </div>
-                <Button onClick={() => setIsAddOpen(true)}>
+                <Button className="self-start sm:self-auto" onClick={() => { setEditingGoal(null); setIsAddOpen(true); }}>
                     <Plus className="w-4 h-4 mr-2" />
                     Add Goal
                 </Button>
@@ -201,59 +214,89 @@ export default function GoalsPage() {
 
             {/* Summary Cards */}
             {!isSummaryLoading && (
-                <div className="grid gap-4 md:grid-cols-4 lg:grid-cols-6">
-                    <Card>
-                        <CardHeader className="pb-2">
-                            <CardTitle className="text-sm font-medium text-zinc-500">Total Targets</CardTitle>
-                        </CardHeader>
-                        <CardContent>
-                            <div className="text-2xl font-bold">₹{(summary.totalTargets ?? 0).toLocaleString('en-IN')}</div>
-                        </CardContent>
-                    </Card>
-                    <Card>
-                        <CardHeader className="pb-2">
-                            <CardTitle className="text-sm font-medium text-zinc-500">Total Funded</CardTitle>
-                        </CardHeader>
-                        <CardContent>
-                            <div className="text-2xl font-bold text-emerald-600 dark:text-emerald-500">₹{(summary.totalFunded ?? 0).toLocaleString('en-IN')}</div>
-                        </CardContent>
-                    </Card>
-                    <Card>
-                        <CardHeader className="pb-2">
-                            <CardTitle className="text-sm font-medium text-zinc-500">Total Withdrawn</CardTitle>
-                        </CardHeader>
-                        <CardContent>
-                            <div className="text-2xl font-bold text-orange-600 dark:text-orange-500">₹{(summary.totalWithdrawn ?? 0).toLocaleString('en-IN')}</div>
-                        </CardContent>
-                    </Card>
-                    <Card>
-                        <CardHeader className="pb-2">
-                            <CardTitle className="text-sm font-medium text-zinc-500">Balance Available</CardTitle>
-                        </CardHeader>
-                        <CardContent>
-                            <div className="text-2xl font-bold text-blue-600 dark:text-blue-500">₹{(summary.totalBalanceAvailable ?? 0).toLocaleString('en-IN')}</div>
-                        </CardContent>
-                    </Card>
-                    <Card>
-                        <CardHeader className="pb-2">
-                            <CardTitle className="text-sm font-medium text-zinc-500">Still Required</CardTitle>
-                        </CardHeader>
-                        <CardContent>
-                            <div className="text-2xl font-bold text-amber-600 dark:text-amber-500">₹{(summary.stillRequired ?? 0).toLocaleString('en-IN')}</div>
-                        </CardContent>
-                    </Card>
-                    <Card>
-                        <CardHeader className="pb-2">
-                            <CardTitle className="text-sm font-medium text-zinc-500">Status</CardTitle>
-                        </CardHeader>
-                        <CardContent>
-                            <div className="space-y-1 text-sm">
-                                <div><span className="font-semibold">{summary.completedGoals}</span> Completed</div>
-                                <div><span className="font-semibold">{summary.inProgressGoals}</span> In Progress</div>
+                <>
+                    <section className="relative overflow-hidden rounded-2xl border border-violet-200/70 bg-gradient-to-br from-violet-50 via-white to-indigo-50 p-5 shadow-sm dark:border-violet-900/50 dark:from-[#211b31] dark:via-zinc-900 dark:to-[#171a2a] sm:p-6">
+                        <div className="absolute -right-12 -top-16 h-48 w-48 rounded-full bg-violet-400/10 blur-3xl" />
+                        <div className="relative">
+                            <div>
+                                <p className="text-[13px] text-zinc-500 dark:text-zinc-400">Total goal target</p>
+                                <p className="mt-1 text-[32px] font-bold leading-tight tracking-tight sm:text-4xl">
+                                    ₹{targetAmount.toLocaleString('en-IN')}
+                                </p>
+                                <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
+                                    Across {goals.length} {goals.length === 1 ? "goal" : "goals"}
+                                </p>
                             </div>
-                        </CardContent>
-                    </Card>
-                </div>
+
+                            <div className="mt-5">
+                                <div className="mb-2 flex items-center justify-between text-xs">
+                                    <span className="text-zinc-500 dark:text-zinc-400">Overall funded</span>
+                                    <span className="font-semibold text-violet-600 dark:text-violet-300">
+                                        {fundingProgress.toFixed(0)}%
+                                    </span>
+                                </div>
+                                <div
+                                    className="h-2 overflow-hidden rounded-full bg-violet-100 dark:bg-zinc-800"
+                                    role="progressbar"
+                                    aria-label="Overall goal funding progress"
+                                    aria-valuenow={Math.round(fundingProgress)}
+                                    aria-valuemin={0}
+                                    aria-valuemax={100}
+                                >
+                                    <div
+                                        className="h-full rounded-full bg-gradient-to-r from-violet-500 to-indigo-500 transition-[width]"
+                                        style={{ width: `${fundingProgress}%` }}
+                                    />
+                                </div>
+                            </div>
+
+                            <div className="mt-5 grid grid-cols-2 border-t border-violet-200/70 pt-4 dark:border-zinc-700/70">
+                                <div className="min-w-0 pr-3">
+                                    <p className="text-xs text-zinc-500 dark:text-zinc-400">Funded</p>
+                                    <p className="mt-1 truncate text-sm font-semibold text-violet-600 dark:text-violet-300">
+                                        ₹{fundedAmount.toLocaleString('en-IN')}
+                                    </p>
+                                </div>
+                                <div className="min-w-0 border-l border-violet-200/70 pl-3 dark:border-zinc-700/70">
+                                    <p className="text-xs text-zinc-500 dark:text-zinc-400">Still required</p>
+                                    <p className="mt-1 truncate text-sm font-semibold text-amber-600 dark:text-amber-300">
+                                        ₹{remainingAmount.toLocaleString('en-IN')}
+                                    </p>
+                                </div>
+                            </div>
+                        </div>
+                    </section>
+
+                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                        <Card className="border-zinc-200/70 bg-white/80 shadow-sm dark:border-zinc-800 dark:bg-[#151517]">
+                            <CardHeader className="pb-2">
+                                <CardTitle className="text-sm font-medium text-zinc-500">Total Withdrawn</CardTitle>
+                            </CardHeader>
+                            <CardContent>
+                                <div className="text-2xl font-bold text-orange-600 dark:text-orange-500">₹{(summary.totalWithdrawn ?? 0).toLocaleString('en-IN')}</div>
+                            </CardContent>
+                        </Card>
+                        <Card className="border-zinc-200/70 bg-white/80 shadow-sm dark:border-zinc-800 dark:bg-[#151517]">
+                            <CardHeader className="pb-2">
+                                <CardTitle className="text-sm font-medium text-zinc-500">Balance Available</CardTitle>
+                            </CardHeader>
+                            <CardContent>
+                                <div className="text-2xl font-bold text-blue-600 dark:text-blue-500">₹{(summary.totalBalanceAvailable ?? 0).toLocaleString('en-IN')}</div>
+                            </CardContent>
+                        </Card>
+                        <Card className="border-zinc-200/70 bg-white/80 shadow-sm dark:border-zinc-800 dark:bg-[#151517]">
+                            <CardHeader className="pb-2">
+                                <CardTitle className="text-sm font-medium text-zinc-500">Status</CardTitle>
+                            </CardHeader>
+                            <CardContent>
+                                <div className="space-y-1 text-sm">
+                                    <div><span className="font-semibold">{summary.completedGoals}</span> Completed</div>
+                                    <div><span className="font-semibold">{summary.inProgressGoals}</span> In Progress</div>
+                                </div>
+                            </CardContent>
+                        </Card>
+                    </div>
+                </>
             )}
 
             {isLoading ? (
@@ -283,16 +326,39 @@ export default function GoalsPage() {
                         const StatusIcon = statusConfig.icon;
 
                         return (
-                            <Card key={goal._id} className={isCompleted ? "border-emerald-500/50 bg-emerald-50/50 dark:bg-emerald-950/20" : ""}>
+                            <Card
+                                key={goal._id}
+                                className={`border-zinc-200/70 bg-white/80 shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md dark:border-zinc-800 dark:bg-[#151517] ${
+                                    isCompleted ? "border-emerald-500/50 bg-emerald-50/50 dark:bg-emerald-950/20" : ""
+                                }`}
+                            >
                                 <CardHeader className="pb-2">
                                     <div className="flex justify-between items-start">
                                         <CardTitle className="text-lg font-semibold">{goalName}</CardTitle>
-                                        <button
-                                            onClick={() => handleDelete(goal._id)}
-                                            className="text-zinc-400 hover:text-destructive transition-colors"
-                                        >
-                                            <Trash2 className="w-4 h-4" />
-                                        </button>
+                                        <div className="flex items-center gap-2">
+                                            <Button
+                                                type="button"
+                                                variant="ghost"
+                                                size="icon-sm"
+                                                onClick={() => handleOpenEdit(goal)}
+                                                className="text-zinc-400 hover:text-primary"
+                                                aria-label={`Edit ${goalName}`}
+                                                title="Edit goal"
+                                            >
+                                                <Pencil className="h-4 w-4" />
+                                            </Button>
+                                            <Button
+                                                type="button"
+                                                variant="ghost"
+                                                size="icon-sm"
+                                                onClick={() => handleDelete(goal._id)}
+                                                className="text-zinc-400 hover:text-destructive"
+                                                aria-label={`Delete ${goalName}`}
+                                                title="Delete goal"
+                                            >
+                                                <Trash2 className="h-4 w-4" />
+                                            </Button>
+                                        </div>
                                     </div>
                                     <div className="flex items-center gap-2 mt-1">
                                         <CardDescription>
@@ -387,6 +453,7 @@ export default function GoalsPage() {
                 isOpen={isAddOpen}
                 onClose={() => setIsAddOpen(false)}
                 onSuccess={() => { fetchGoals(); fetchSummary(); }}
+                goal={editingGoal}
             />
 
             <AddLiquidFundModal

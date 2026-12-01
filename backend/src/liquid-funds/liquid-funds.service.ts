@@ -243,7 +243,7 @@ export class LiquidFundsService {
    * 4. balanceAvailable < 0 -> OVER-WITHDRAWN (red)
    * 5. target missing -> SET TARGET
    * 6. totalFunded >= target -> FUNDED (green)
-   * 7. targetDate set and < today -> OVERDUE (red)
+   * 7. deadline is before the current UTC calendar day -> OVERDUE (red)
    * 8. otherwise -> IN PROGRESS
    */
   async getGoalAllocationDetails(userId: string, goalId: string): Promise<GoalAllocationResult> {
@@ -266,8 +266,12 @@ export class LiquidFundsService {
       status = 'SET_TARGET';
     } else if (totalFunded >= goal.targetAmount) {
       status = 'FUNDED';
-    } else if (goal.deadline && new Date(goal.deadline) < new Date()) {
-      status = 'OVERDUE';
+    } else if (goal.deadline) {
+      const deadlineDay = new Date(goal.deadline);
+      const today = new Date();
+      deadlineDay.setUTCHours(0, 0, 0, 0);
+      today.setUTCHours(0, 0, 0, 0);
+      if (deadlineDay < today) status = 'OVERDUE';
     }
 
     return {

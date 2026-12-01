@@ -1,14 +1,16 @@
 "use client";
 
-import { useEffect, useState, useMemo } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import api from "@/lib/api";
 import dynamic from 'next/dynamic';
-import { Loader2 } from "lucide-react";
+import { CalendarDays, ChevronLeft, ChevronRight, Loader2 } from "lucide-react";
 import { useNotificationStore } from "@/store/notification.store";
 
 import { KPICards } from "@/components/dashboard/KPICards";
 import { RecentTransactions } from "@/components/dashboard/RecentTransactions";
 import { MagicInput } from "@/components/dashboard/MagicInput";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
     CategoryChartSkeleton,
     RecentTransactionsSkeleton,
@@ -33,13 +35,27 @@ const MONTH_NAMES = [
     "July", "August", "September", "October", "November", "December"
 ];
 
-export default function DashboardPage() {
-    const [annualSummaries, setAnnualSummaries] = useState<any[]>(Array(12).fill(null));
-    const currentMonth = new Date().getMonth();
-    const [selectedRange, setSelectedRange] = useState<[number, number]>([currentMonth, currentMonth]); // default single month
+interface DashboardSummary {
+    income: number;
+    expense: number;
+    investment: number;
+    balance: number;
+    portfolioValue: number;
+    categoryBreakdown: { _id: string; total: number }[];
+    transactions: { _id: string; date: string; description?: string; category: string; type: string; amount: number }[];
+}
 
-    // We fetch a fallback of absolute newest transactions if they haven't scrubbed, 
-    // but we can also build the list dynamically from the cached annual data.
+export default function DashboardPage() {
+    const now = new Date();
+    const currentYear = now.getFullYear();
+    const currentMonth = now.getMonth();
+    const currentMonthKey = `${currentYear}-${String(currentMonth + 1).padStart(2, '0')}`;
+    const [monthlySummaries, setMonthlySummaries] = useState<Record<string, DashboardSummary>>({});
+    const [selectedMonthKey, setSelectedMonthKey] = useState(currentMonthKey);
+    const [isMonthPickerOpen, setIsMonthPickerOpen] = useState(false);
+    const [calendarYear, setCalendarYear] = useState(currentYear);
+    const [selectedYear, selectedMonth] = selectedMonthKey.split('-').map(Number);
+
     const [isLoading, setIsLoading] = useState(true);
     const [isAddOpen, setIsAddOpen] = useState(false);
     const [editingTransaction, setEditingTransaction] = useState<any>(null);
@@ -54,19 +70,60 @@ export default function DashboardPage() {
         return () => clearTimeout(timer);
     }, []);
 
-    const fetchData = async () => {
+    const fetchData = useCallback(async () => {
         setIsLoading(true);
         try {
-            const currentYear = new Date().getFullYear();
-            // We just need the annual-summary now, as it contains all transactions heavily cached
-            const response = await api.get(`/transactions/annual-summary?year=${currentYear}`);
-            setAnnualSummaries(response.data);
+            const [selectedYear, selectedMonth] = selectedMonthKey.split('-').map(Number);
+            const [annualResponse, selectedResponse] = await Promise.all([
+                api.get(`/transactions/annual-summary?year=${currentYear}`),
+                selectedYear === currentYear
+                    ? Promise.resolve(null)
+                    : api.get(`/transactions/summary?month=${selectedMonth}&year=${selectedYear}`)
+            ]);
+
+            setMonthlySummaries(previous => {
+                const next = { ...previous };
+                annualResponse.data.forEach((summary: DashboardSummary, index: number) => {
+                    next[`${currentYear}-${String(index + 1).padStart(2, '0')}`] = summary;
+                });
+                if (selectedResponse) next[selectedMonthKey] = selectedResponse.data;
+                return next;
+            });
         } catch (err) {
             console.error("Failed to fetch dashboard data", err);
         } finally {
             setIsLoading(false);
         }
-    };
+    }, [currentYear, selectedMonthKey]);
+    const fetchDataRef = useRef(fetchData);
+
+    useEffect(() => {
+        fetchDataRef.current = fetchData;
+    }, [fetchData]);
+
+    useEffect(() => {
+        const [year, month] = selectedMonthKey.split('-').map(Number);
+        if (year === currentYear || monthlySummaries[selectedMonthKey]) return;
+
+        let isCurrentRequest = true;
+        setIsLoading(true);
+        api.get(`/transactions/summary?month=${month}&year=${year}`)
+            .then(response => {
+                if (isCurrentRequest) {
+                    setMonthlySummaries(previous => ({ ...previous, [selectedMonthKey]: response.data }));
+                }
+            })
+            .catch(err => {
+                if (isCurrentRequest) console.error("Failed to fetch selected month summary", err);
+            })
+            .finally(() => {
+                if (isCurrentRequest) setIsLoading(false);
+            });
+
+        return () => {
+            isCurrentRequest = false;
+        };
+    }, [currentYear, monthlySummaries, selectedMonthKey]);
 
     const handleEdit = (tx: any) => {
         setEditingTransaction(tx);
@@ -97,9 +154,9 @@ export default function DashboardPage() {
     };
 
     useEffect(() => {
-        fetchData();
+        fetchDataRef.current();
 
-        const handleSync = () => fetchData();
+        const handleSync = () => fetchDataRef.current();
         window.addEventListener('sync_transactions', handleSync);
         return () => window.removeEventListener('sync_transactions', handleSync);
     }, []);
@@ -115,56 +172,7 @@ export default function DashboardPage() {
         }
     }, []);
 
-    // Memoized computation to mathematically merge data across the selected months
-    const activeSummary = useMemo(() => {
-        const [start, end] = selectedRange;
-        const monthsSlice = annualSummaries.slice(start, end + 1).filter(Boolean);
-
-        if (monthsSlice.length === 0) return null;
-        if (monthsSlice.length === 1) return monthsSlice[0];
-
-        // Complex reduction for 2+ months
-        const merged = {
-            income: 0,
-            expense: 0,
-            investment: 0,
-            balance: 0,
-            portfolioValue: monthsSlice[monthsSlice.length - 1].portfolioValue || 0, // PV is a point-in-time, take the latest
-            categoryBreakdown: [] as any[],
-            transactions: [] as any[]
-        };
-
-        const categoryMap = new Map<string, number>();
-
-        monthsSlice.forEach(month => {
-            merged.income += month.income || 0;
-            merged.expense += month.expense || 0;
-            merged.investment += month.investment || 0;
-            merged.balance += month.balance || 0;
-
-            // Merge transactions
-            if (month.transactions) {
-                merged.transactions.push(...month.transactions);
-            }
-
-            // Merge categories
-            if (month.categoryBreakdown) {
-                month.categoryBreakdown.forEach((cat: any) => {
-                    categoryMap.set(cat._id, (categoryMap.get(cat._id) || 0) + cat.total);
-                });
-            }
-        });
-
-        // Convert map back to sorted array
-        merged.categoryBreakdown = Array.from(categoryMap.entries())
-            .map(([id, total]) => ({ _id: id, total }))
-            .sort((a, b) => b.total - a.total);
-
-        // Sort transactions purely by date descending
-        merged.transactions.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
-
-        return merged;
-    }, [annualSummaries, selectedRange]);
+    const activeSummary = monthlySummaries[selectedMonthKey] || null;
 
     if (isLoading && !activeSummary) {
         return (
@@ -174,20 +182,85 @@ export default function DashboardPage() {
         );
     }
 
-    // Determine header string
-    const [startMonth, endMonth] = selectedRange;
-    const dateText = startMonth === endMonth
-        ? MONTH_NAMES[startMonth]
-        : `${MONTH_NAMES[startMonth]} – ${MONTH_NAMES[endMonth]}`;
+    const openMonthPicker = () => {
+        setCalendarYear(selectedYear);
+        setIsMonthPickerOpen(true);
+    };
+
+    const selectMonth = (month: number) => {
+        setSelectedMonthKey(`${calendarYear}-${String(month + 1).padStart(2, '0')}`);
+        setIsMonthPickerOpen(false);
+    };
 
     return (
         <div className="space-y-6 pb-24">
             <div>
                 <h1 className="text-3xl font-bold tracking-tight">Overview</h1>
-                <p className="text-zinc-500 dark:text-zinc-400 mt-1">
-                    Your financial summary for <span className="font-semibold text-emerald-600 dark:text-emerald-400">{dateText}</span>.
+                <p className="mt-1 flex flex-wrap items-center gap-x-1 text-zinc-500 dark:text-zinc-400">
+                    Your financial summary for
+                    <button
+                        type="button"
+                        onClick={openMonthPicker}
+                        aria-label={`Choose dashboard month, currently ${MONTH_NAMES[selectedMonth - 1]} ${selectedYear}`}
+                        className="inline-flex items-center gap-1 rounded-md px-1 font-semibold text-emerald-600 transition-colors hover:bg-emerald-500/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 dark:text-emerald-400"
+                    >
+                        {MONTH_NAMES[selectedMonth - 1]}
+                        <CalendarDays className="h-4 w-4" aria-hidden="true" />
+                    </button>.
                 </p>
             </div>
+
+            <Dialog open={isMonthPickerOpen} onOpenChange={setIsMonthPickerOpen}>
+                <DialogContent className="max-w-[360px] gap-5 rounded-2xl border border-emerald-500/20 bg-background/95 p-5 shadow-2xl shadow-emerald-950/20 backdrop-blur-xl">
+                    <DialogHeader className="pr-8">
+                        <DialogTitle className="text-lg font-semibold">Choose a month</DialogTitle>
+                        <DialogDescription>View your financial summary for another month.</DialogDescription>
+                    </DialogHeader>
+                    <div className="flex items-center justify-between rounded-xl bg-muted/50 p-1">
+                        <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            aria-label="Previous year"
+                            onClick={() => setCalendarYear(year => year - 1)}
+                        >
+                            <ChevronLeft className="h-4 w-4" />
+                        </Button>
+                        <span className="text-sm font-semibold tabular-nums">{calendarYear}</span>
+                        <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            aria-label="Next year"
+                            disabled={calendarYear >= currentYear}
+                            onClick={() => setCalendarYear(year => Math.min(currentYear, year + 1))}
+                        >
+                            <ChevronRight className="h-4 w-4" />
+                        </Button>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2">
+                        {MONTH_NAMES.map((monthName, month) => {
+                            const isFutureMonth = calendarYear === currentYear && month > currentMonth;
+                            const isSelected = calendarYear === selectedYear && month + 1 === selectedMonth;
+                            return (
+                                <button
+                                    key={monthName}
+                                    type="button"
+                                    disabled={isFutureMonth}
+                                    onClick={() => selectMonth(month)}
+                                    className={`rounded-xl border px-3 py-3 text-sm font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${
+                                        isSelected
+                                            ? "border-emerald-600 bg-emerald-600 text-white shadow-md shadow-emerald-600/20"
+                                            : "border-border/70 bg-card hover:border-emerald-500/50 hover:bg-emerald-500/10"
+                                    } disabled:cursor-not-allowed disabled:opacity-35`}
+                                >
+                                    {monthName.slice(0, 3)}
+                                </button>
+                            );
+                        })}
+                    </div>
+                </DialogContent>
+            </Dialog>
 
             <MagicInput onMagicAdd={handleMagicAdd} categories={CATEGORIES_LIST} />
 
