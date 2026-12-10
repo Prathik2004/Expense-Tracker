@@ -1,3 +1,4 @@
+import { getJwtSecret } from './jwt-secret';
 import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { PassportStrategy } from '@nestjs/passport';
 import { ExtractJwt, Strategy } from 'passport-jwt';
@@ -8,31 +9,35 @@ import { Session, SessionDocument } from '../schemas/session.schema';
 
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy) {
-    constructor(
-        private configService: ConfigService,
-        @InjectModel(Session.name) private sessionModel: Model<SessionDocument>,
-    ) {
-        super({
-            jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
-            ignoreExpiration: false,
-            secretOrKey: configService.get<string>('JWT_SECRET') || 'secret',
-        });
+  constructor(
+    private configService: ConfigService,
+    @InjectModel(Session.name) private sessionModel: Model<SessionDocument>,
+  ) {
+    super({
+      jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
+      ignoreExpiration: false,
+      secretOrKey: getJwtSecret(configService),
+    });
+  }
+
+  async validate(payload: any) {
+    const session = await this.sessionModel.findOne({
+      sessionId: payload.sessionId,
+      isValid: true,
+    });
+
+    if (!session) {
+      throw new UnauthorizedException('Session has been revoked');
     }
 
-    async validate(payload: any) {
-        const session = await this.sessionModel.findOne({
-            sessionId: payload.sessionId,
-            isValid: true
-        });
+    // Update last active time (optional, but good for security audit)
+    session.lastActive = new Date();
+    await session.save();
 
-        if (!session) {
-            throw new UnauthorizedException('Session has been revoked');
-        }
-
-        // Update last active time (optional, but good for security audit)
-        session.lastActive = new Date();
-        await session.save();
-
-        return { userId: payload.sub, email: payload.email, sessionId: payload.sessionId };
-    }
+    return {
+      userId: payload.sub,
+      email: payload.email,
+      sessionId: payload.sessionId,
+    };
+  }
 }

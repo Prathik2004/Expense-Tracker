@@ -87,12 +87,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
             const setupSocket = async () => {
                 const { io } = await import('socket.io-client');
+                // The server verifies the session token and joins this user's room itself.
+                // A callback re-reads the token on every reconnect.
                 const socket = io(socketUrl, {
-                    transports: ['websocket', 'polling']
-                });
-
-                socket.on('connect', () => {
-                    socket.emit('join_room', user._id);
+                    transports: ['websocket', 'polling'],
+                    auth: (callback) => callback({ token: localStorage.getItem('token') ?? '' }),
                 });
 
                 const handleSync = () => {

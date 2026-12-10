@@ -1,3 +1,4 @@
+import { getJwtSecret } from './jwt-secret';
 import { Module } from '@nestjs/common';
 import { PassportModule } from '@nestjs/passport';
 import { JwtModule } from '@nestjs/jwt';
@@ -20,8 +21,10 @@ import { Session, SessionSchema } from '../schemas/session.schema';
     JwtModule.registerAsync({
       imports: [ConfigModule],
       useFactory: async (configService: ConfigService) => ({
-        secret: configService.get<string>('JWT_SECRET') || 'secret',
-        signOptions: { expiresIn: configService.get<string>('JWT_EXPIRES_IN') || '7d' } as any,
+        secret: getJwtSecret(configService),
+        signOptions: {
+          expiresIn: configService.get<string>('JWT_EXPIRES_IN') || '7d',
+        } as any,
       }),
       inject: [ConfigService],
     }),
@@ -31,4 +34,4 @@ import { Session, SessionSchema } from '../schemas/session.schema';
   providers: [AuthService, JwtStrategy, GoogleStrategy],
   exports: [AuthService],
 })
-export class AuthModule { }
+export class AuthModule {}
