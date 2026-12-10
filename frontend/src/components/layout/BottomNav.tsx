@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import {
     ArrowRightLeft,
     BarChart3,
+    Bot,
     DollarSign,
     HandCoins,
     LayoutDashboard,
@@ -30,6 +31,7 @@ const moreItems = [
     { href: "/liquid-funds", label: "Liquid Funds", icon: DollarSign },
     { href: "/settings/notifications", label: "Settings", icon: Settings },
     { href: "/settings/integrations", label: "Integrations", icon: Plug },
+    { href: "/settings/mcp", label: "MCP", icon: Bot },
 ];
 
 export function BottomNav() {

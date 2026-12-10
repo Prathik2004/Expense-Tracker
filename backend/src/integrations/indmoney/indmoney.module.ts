@@ -37,5 +37,6 @@ import { User, UserSchema } from '../../schemas/user.schema';
     IndmoneyMcpClientService,
     IndmoneyConfigValidator,
   ],
+  exports: [IndmoneyMcpClientService],
 })
 export class IndmoneyModule {}

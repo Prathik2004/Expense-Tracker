@@ -46,6 +46,31 @@ The backend acts only as an MCP client and uses the official INDmoney endpoint. 
 
 The backend encrypts OAuth tokens, PKCE state, dynamically registered client information, and the latest fetched holdings snapshot before storing them in MongoDB. The callback validates the one-time OAuth state and issuer. **Sync Now** calls only the fixed `networth_holdings` MCP tool for the signed-in user's account, using asset types advertised in that tool's input schema. It requires the tool's `readOnlyHint` and rejects a destructive hint; it never accepts arbitrary tool names, never passes `family_member`, and never calls `save_analysis` or any trade/order/write tool. The authenticated `GET /integrations/indmoney/snapshot` endpoint returns normalized values from that saved snapshot to the same user. It also unwraps JSON and text-wrapped MCP responses; unrecognized payloads include only a non-sensitive response-shape hint. The Portfolio page displays recognized holdings separately from manual entries, while its headline value, invested amount, return, and ROI use the latest sync across all returned asset types.
 
+## MCP server for Claude (read-only)
+
+The backend serves a remote MCP server (Streamable HTTP) at `POST /mcp` so Claude can read a user's data. It is strictly read-only: no tool creates, edits, or deletes anything.
+
+**Authentication.** Users create personal access tokens on the **MCP** page (`/settings/mcp`) in the web app. Each token:
+
+- is 256 bits of randomness with the prefix `expmcp_`, shown once, and stored only as a SHA-256 hash;
+- has an expiry (7–365 days), and can be renamed, re-scoped, or revoked at any time (changes apply on the next request);
+- is accepted only at `/mcp`. Session JWTs are rejected at `/mcp`, and MCP tokens are rejected by the rest of the API, including token management;
+- is limited to 10 active per user, rate-limited per token (`MCP_RATE_LIMIT_PER_MINUTE`, default 60), and repeated bad tokens from one IP are throttled.
+
+**Permissions.** Each token has one or more read scopes, which the user switches on and off: `profile:read`, `transactions:read`, `budgets:read`, `goals:read`, `liquid_funds:read`, `lending:read`, `portfolio:read`, `trips:read`, `notifications:read`. The server is built per request from the token, so tools outside its scopes are never listed or callable. `get_access_info` is always available and tells Claude what it can see.
+
+**Auditing.** Every tool call is logged in `mcp_audit_logs` (kept 90 days) and shown under each token's **Recent activity**. Creating a token sends a security notification.
+
+**Connecting.** Claude Code:
+
+```bash
+claude mcp add --transport http expensify https://<backend>/mcp --header "Authorization: Bearer <token>"
+```
+
+Claude Desktop uses `mcp-remote` with the same URL and header; the settings page shows a ready-to-paste config after a token is created. Browser `Origin` headers must be `https://claude.ai`, `https://claude.com`, `FRONTEND_URL`, or listed in `MCP_ALLOWED_ORIGINS`.
+
+Code lives in `src/mcp`: `mcp.controller.ts` (endpoint and auth), `mcp-tools.ts` (tool catalogue), `mcp-read.service.ts` (the only data access, read methods only), and `mcp-token.service.ts` (token lifecycle and audit).
+
 ## Compile and run the project
 
 ```bash

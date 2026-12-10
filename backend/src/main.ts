@@ -3,9 +3,15 @@ import { ValidationPipe } from '@nestjs/common';
 import { AppModule } from './app.module';
 import { json, urlencoded } from 'express';
 import { IoAdapter } from '@nestjs/platform-socket.io';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create<NestExpressApplication>(AppModule);
+
+  // Honour X-Forwarded-* only from a reverse proxy on this machine (nginx/ngrok),
+  // so req.ip and req.protocol reflect the real client and HTTPS. Direct
+  // clients cannot spoof these headers.
+  app.set('trust proxy', 'loopback');
 
   // Use explicit socket.io adapter
   app.useWebSocketAdapter(new IoAdapter(app));

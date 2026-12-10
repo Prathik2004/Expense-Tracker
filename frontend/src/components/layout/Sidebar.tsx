@@ -17,7 +17,8 @@ import {
     DollarSign,
     Settings,
     Plug,
-    Plane
+    Plane,
+    Bot
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useTheme } from 'next-themes';
@@ -33,6 +34,7 @@ const navItems = [
     { href: '/liquid-funds', label: 'Liquid Funds', icon: DollarSign },
     { href: '/settings/notifications', label: 'Notifications', icon: Settings },
     { href: '/settings/integrations', label: 'Integrations', icon: Plug },
+    { href: '/settings/mcp', label: 'MCP', icon: Bot },
     //{ href: '/budgets', label: 'Budgets', icon: PieChart },
 ];
 

@@ -14,5 +14,6 @@ import { Transaction, TransactionSchema } from '../schemas/transaction.schema';
   ],
   controllers: [BudgetsController],
   providers: [BudgetsService],
+  exports: [BudgetsService],
 })
 export class BudgetsModule { }

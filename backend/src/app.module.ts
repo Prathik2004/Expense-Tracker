@@ -18,6 +18,7 @@ import { LiquidFundsModule } from './liquid-funds/liquid-funds.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { TripExpensesModule } from './trip-expenses/trip-expenses.module';
 import { IndmoneyModule } from './integrations/indmoney/indmoney.module';
+import { McpModule } from './mcp/mcp.module';
 
 @Module({
   imports: [
@@ -53,6 +54,7 @@ import { IndmoneyModule } from './integrations/indmoney/indmoney.module';
     LiquidFundsModule,
     NotificationsModule,
     IndmoneyModule,
+    McpModule,
   ],
   controllers: [AppController],
   providers: [AppService],
