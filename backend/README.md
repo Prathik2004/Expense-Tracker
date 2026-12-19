@@ -40,7 +40,7 @@ Trip workspaces and their expenses are stored in the `trip_expense_logs` MongoDB
 The backend acts only as an MCP client and uses the official INDmoney endpoint. The integration is disabled by default. To enable the connection:
 
 1. Set `INDMONEY_MCP_ENABLED=true`.
-2. Set `INDMONEY_REDIRECT_URI` to the exact public backend callback URL ending in `/integrations/indmoney/callback`. Use HTTPS in production; local development may use the backend's localhost URL.
+2. Set `INDMONEY_REDIRECT_URI` to the exact public backend callback URL ending in `/integrations/indmoney/callback`, and `FRONTEND_URL` to the public frontend URL users return to after connecting. With `NODE_ENV=production` the backend refuses to start if either is missing, not HTTPS, or a localhost address; local development may use the backend's localhost callback and falls back to `http://localhost:3000` for the frontend. Dynamically registered INDmoney clients are stored per callback URL (`indmoney_oauth_clients`), so changing `INDMONEY_REDIRECT_URI`, or sharing one database between local and deployed backends, registers a separate client instead of reusing one whose redirect URI points elsewhere.
 3. Generate a unique encryption key with the command shown in `.env.example` and store it as `INTEGRATION_ENCRYPTION_KEY` in the backend's secret manager. Do not commit the key or put it in Vercel frontend variables.
 4. Restart the backend. On the first Connect action, the official MCP SDK discovers INDmoney's published OAuth metadata and dynamically registers the Expensify client with the configured callback. The user then signs in directly with INDmoney. Expensify requests only the published `portfolio:read` scope.
 

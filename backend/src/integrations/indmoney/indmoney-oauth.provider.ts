@@ -20,12 +20,13 @@ import {
   IndmoneyConnectionDocument,
 } from './indmoney-connection.schema';
 import { IndmoneyEncryptionService } from './indmoney-encryption.service';
+import { resolveIndmoneyRedirectUri } from './indmoney-urls';
 
 export const INDMONEY_ISSUER = 'https://mcp.indmoney.com/';
 export const INDMONEY_RESOURCE_METADATA_URL =
   'https://mcp.indmoney.com/.well-known/oauth-protected-resource/mcp';
 export const INDMONEY_REQUIRED_SCOPE = 'portfolio:read';
-export const INDMONEY_CALLBACK_PATH = '/integrations/indmoney/callback';
+export { INDMONEY_CALLBACK_PATH } from './indmoney-urls';
 
 @Injectable()
 export class IndmoneyOAuthProviderFactory {
@@ -39,12 +40,7 @@ export class IndmoneyOAuthProviderFactory {
   ) {}
 
   create(userId: string): IndmoneyOAuthProvider {
-    const redirectUri = this.configService.get<string>('INDMONEY_REDIRECT_URI');
-    if (!redirectUri) {
-      throw new Error(
-        'INDMONEY_REDIRECT_URI must be configured when INDmoney integration is enabled',
-      );
-    }
+    const redirectUri = resolveIndmoneyRedirectUri(this.configService);
 
     return new IndmoneyOAuthProvider(
       userId,
@@ -103,14 +99,22 @@ export class IndmoneyOAuthProvider implements OAuthClientProvider {
     this.assertIssuer(context.issuer);
 
     const registration = await this.registrationModel
-      .findOne({ issuer: context.issuer })
+      .findOne({ issuer: context.issuer, redirectUri: this.redirectUrl })
       .lean()
       .exec();
-    return registration
-      ? this.encryption.decrypt<StoredOAuthClientInformation>(
-          registration.encryptedClientInformation,
-        )
-      : undefined;
+    if (!registration) return undefined;
+
+    const clientInformation =
+      this.encryption.decrypt<StoredOAuthClientInformation>(
+        registration.encryptedClientInformation,
+      );
+    // INDmoney redirects only to registered URIs. If it echoed back a set that
+    // lacks the configured callback, register a fresh client instead.
+    const registeredUris = readRegisteredRedirectUris(clientInformation);
+    if (registeredUris && !registeredUris.includes(this.redirectUrl)) {
+      return undefined;
+    }
+    return clientInformation;
   }
 
   async saveClientInformation(
@@ -126,7 +130,7 @@ export class IndmoneyOAuthProvider implements OAuthClientProvider {
 
     await this.registrationModel
       .findOneAndUpdate(
-        { issuer: context.issuer },
+        { issuer: context.issuer, redirectUri: this.redirectUrl },
         {
           $set: {
             encryptedClientInformation:
@@ -266,7 +270,7 @@ export class IndmoneyOAuthProvider implements OAuthClientProvider {
   ): Promise<void> {
     if (scope === 'client' || scope === 'all') {
       await this.registrationModel
-        .deleteOne({ issuer: INDMONEY_ISSUER })
+        .deleteOne({ issuer: INDMONEY_ISSUER, redirectUri: this.redirectUrl })
         .exec();
     }
 
@@ -311,4 +315,14 @@ export class IndmoneyOAuthProvider implements OAuthClientProvider {
       );
     }
   }
+}
+
+function readRegisteredRedirectUris(
+  clientInformation: StoredOAuthClientInformation,
+): string[] | undefined {
+  const value: unknown = (clientInformation as Record<string, unknown>)
+    .redirect_uris;
+  return Array.isArray(value)
+    ? value.filter((uri): uri is string => typeof uri === 'string')
+    : undefined;
 }

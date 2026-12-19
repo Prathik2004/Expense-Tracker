@@ -1,7 +1,10 @@
 import { Injectable, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { IndmoneyEncryptionService } from './indmoney-encryption.service';
-import { INDMONEY_CALLBACK_PATH } from './indmoney-oauth.provider';
+import {
+  resolveFrontendUrl,
+  resolveIndmoneyRedirectUri,
+} from './indmoney-urls';
 
 const OFFICIAL_MCP_ENDPOINT = 'https://mcp.indmoney.com/mcp';
 
@@ -23,35 +26,9 @@ export class IndmoneyConfigValidator implements OnModuleInit {
       throw new Error(`INDMONEY_MCP_ENDPOINT must be ${OFFICIAL_MCP_ENDPOINT}`);
     }
 
-    const redirectUriValue = this.configService.get<string>(
-      'INDMONEY_REDIRECT_URI',
-    );
-    if (!redirectUriValue) {
-      throw new Error(
-        'INDMONEY_REDIRECT_URI is required when INDmoney integration is enabled',
-      );
-    }
-
-    const redirectUri = new URL(redirectUriValue);
-    if (
-      redirectUri.pathname !== INDMONEY_CALLBACK_PATH ||
-      redirectUri.search ||
-      redirectUri.hash ||
-      (this.configService.get<string>('NODE_ENV') === 'production' &&
-        redirectUri.protocol !== 'https:')
-    ) {
-      throw new Error(
-        `INDMONEY_REDIRECT_URI must be an absolute URL ending in ${INDMONEY_CALLBACK_PATH}`,
-      );
-    }
-
-    const frontendUrl = this.configService.get<string>('FRONTEND_URL');
-    if (!frontendUrl) {
-      throw new Error(
-        'FRONTEND_URL is required when INDmoney integration is enabled',
-      );
-    }
-    new URL(frontendUrl);
+    // Both throw on a missing, malformed, or (in production) localhost value.
+    resolveIndmoneyRedirectUri(this.configService);
+    resolveFrontendUrl(this.configService);
 
     this.encryption.validateConfiguration();
   }

@@ -15,6 +15,10 @@ import type { Request, Response } from 'express';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { IndmoneyConnectDto } from './dto/indmoney-connect.dto';
 import { IndmoneyMcpClientService } from './indmoney-mcp-client.service';
+import {
+  buildIndmoneyFrontendRedirect,
+  IndmoneyCallbackResult,
+} from './indmoney-urls';
 
 interface AuthenticatedRequest extends Request {
   user: { userId: string };
@@ -57,7 +61,7 @@ export class IndmoneyController {
     @Query('error') authorizationError: string | undefined,
     @Res() res: Response,
   ) {
-    let result: 'connected' | 'cancelled' | 'error' = 'error';
+    let result: IndmoneyCallbackResult = 'error';
     try {
       if (state) {
         result = await this.indmoneyService.completeAuthorization(
@@ -73,11 +77,9 @@ export class IndmoneyController {
       );
     }
 
-    const frontendUrl =
-      this.configService.get<string>('FRONTEND_URL') ?? 'http://localhost:3000';
-    const redirectUrl = new URL('/settings/integrations', frontendUrl);
-    redirectUrl.searchParams.set('indmoney', result);
-    return res.redirect(redirectUrl.toString());
+    return res.redirect(
+      buildIndmoneyFrontendRedirect(this.configService, result),
+    );
   }
 
   @Get('tools')
