@@ -14,6 +14,7 @@ import { ThrottlerGuard } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { IndmoneyConnectDto } from './dto/indmoney-connect.dto';
+import { IndmoneyCompleteDto } from './dto/indmoney-complete.dto';
 import { IndmoneyMcpClientService } from './indmoney-mcp-client.service';
 import {
   buildIndmoneyFrontendRedirect,
@@ -49,7 +50,23 @@ export class IndmoneyController {
       req.user.userId,
       dto.forceReauthorization ?? false,
     );
-    return { authorizationUrl: result.authorizationUrl || null };
+    return {
+      authorizationUrl: result.authorizationUrl || null,
+      completion: result.completion,
+    };
+  }
+
+  @Post('complete')
+  @UseGuards(JwtAuthGuard, ThrottlerGuard)
+  async complete(
+    @Req() req: AuthenticatedRequest,
+    @Body() dto: IndmoneyCompleteDto,
+  ) {
+    const result = await this.indmoneyService.completeFromPastedCallback(
+      req.user.userId,
+      dto.callbackUrl,
+    );
+    return { result };
   }
 
   @Get('callback')

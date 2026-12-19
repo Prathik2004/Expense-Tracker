@@ -52,6 +52,10 @@ export class IndmoneyConnection {
   @Prop()
   oauthStateExpiresAt?: Date;
 
+  /** Redirect URI this connection's OAuth client was registered with. */
+  @Prop()
+  oauthRedirectUri?: string;
+
   @Prop()
   connectedAt?: Date;
 

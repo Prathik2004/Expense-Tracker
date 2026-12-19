@@ -36,6 +36,7 @@ describe('INDmoney holdings sync', () => {
     const connectionModel = {
       findOneAndUpdate,
       updateOne,
+      findOne: jest.fn().mockReturnValue(selectQuery(null)),
     } as unknown as Model<IndmoneyConnectionDocument>;
     const provider = {
       getAuthorizationUrl: jest.fn().mockReturnValue(undefined),
@@ -187,6 +188,7 @@ describe('INDmoney holdings sync', () => {
     const connectionModel = {
       findOneAndUpdate,
       updateOne,
+      findOne: jest.fn().mockReturnValue(selectQuery(null)),
     } as unknown as Model<IndmoneyConnectionDocument>;
     const provider = {
       getAuthorizationUrl: jest.fn().mockReturnValue(undefined),
@@ -347,4 +349,8 @@ describe('INDmoney holdings sync', () => {
 
 function query<T>(value: T) {
   return { exec: jest.fn().mockResolvedValue(value) };
+}
+
+function selectQuery<T>(value: T) {
+  return { select: () => ({ lean: () => query(value) }) };
 }

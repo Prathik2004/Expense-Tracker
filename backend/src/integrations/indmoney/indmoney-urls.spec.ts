@@ -3,6 +3,9 @@ import { IndmoneyConfigValidator } from './indmoney-config.validator';
 import { IndmoneyEncryptionService } from './indmoney-encryption.service';
 import {
   buildIndmoneyFrontendRedirect,
+  completionModeFor,
+  INDMONEY_LOOPBACK_REDIRECT_URI,
+  parseIndmoneyCallbackUrl,
   resolveFrontendUrl,
   resolveIndmoneyRedirectUri,
 } from './indmoney-urls';
@@ -116,16 +119,27 @@ describe('INDmoney URL configuration', () => {
       ).toBe(DEV_CALLBACK);
     });
 
-    it('rejects a localhost callback in production', () => {
+    it('allows a loopback callback in production (INDmoney only approves loopback)', () => {
+      expect(
+        resolveIndmoneyRedirectUri(
+          config({
+            NODE_ENV: 'production',
+            INDMONEY_REDIRECT_URI: INDMONEY_LOOPBACK_REDIRECT_URI,
+          }),
+        ),
+      ).toBe(INDMONEY_LOOPBACK_REDIRECT_URI);
+    });
+
+    it('rejects a public plain-HTTP callback in production', () => {
       expect(() =>
         resolveIndmoneyRedirectUri(
           config({
             NODE_ENV: 'production',
             INDMONEY_REDIRECT_URI:
-              'https://localhost:3001/integrations/indmoney/callback',
+              'http://api.example.com/integrations/indmoney/callback',
           }),
         ),
-      ).toThrow('INDMONEY_REDIRECT_URI must be the public deployed URL');
+      ).toThrow('INDMONEY_REDIRECT_URI must use HTTPS in production');
     });
 
     it('rejects a missing value, wrong path, or query string', () => {
@@ -165,11 +179,12 @@ describe('INDmoney URL configuration', () => {
       ).not.toThrow();
     });
 
-    it('refuses to start in production with a localhost callback', () => {
+    it('refuses to start in production with a public plain-HTTP callback', () => {
       expect(() =>
         validate({
           NODE_ENV: 'production',
-          INDMONEY_REDIRECT_URI: DEV_CALLBACK,
+          INDMONEY_REDIRECT_URI:
+            'http://api.example.com/integrations/indmoney/callback',
           FRONTEND_URL: 'https://app.example.com',
         }),
       ).toThrow(/INDMONEY_REDIRECT_URI/);
@@ -207,6 +222,94 @@ describe('INDmoney URL configuration', () => {
           encryption,
         ).onModuleInit(),
       ).not.toThrow();
+    });
+  });
+
+  describe('completionModeFor', () => {
+    it('redirects through a public HTTPS callback', () => {
+      expect(
+        completionModeFor(
+          config({
+            NODE_ENV: 'production',
+            INDMONEY_REDIRECT_URI: PROD_CALLBACK,
+          }),
+          PROD_CALLBACK,
+        ),
+      ).toBe('redirect');
+    });
+
+    it('redirects through the configured localhost callback in development', () => {
+      expect(
+        completionModeFor(
+          config({ INDMONEY_REDIRECT_URI: DEV_CALLBACK }),
+          DEV_CALLBACK,
+        ),
+      ).toBe('redirect');
+    });
+
+    it('asks the user to paste the address for the loopback fallback', () => {
+      expect(
+        completionModeFor(
+          config({
+            NODE_ENV: 'production',
+            INDMONEY_REDIRECT_URI: PROD_CALLBACK,
+          }),
+          INDMONEY_LOOPBACK_REDIRECT_URI,
+        ),
+      ).toBe('paste');
+      expect(
+        completionModeFor(
+          config({ INDMONEY_REDIRECT_URI: DEV_CALLBACK }),
+          INDMONEY_LOOPBACK_REDIRECT_URI,
+        ),
+      ).toBe('paste');
+    });
+
+    it('asks the user to paste when production is configured with loopback', () => {
+      expect(
+        completionModeFor(
+          config({
+            NODE_ENV: 'production',
+            INDMONEY_REDIRECT_URI: DEV_CALLBACK,
+          }),
+          DEV_CALLBACK,
+        ),
+      ).toBe('paste');
+    });
+  });
+
+  describe('parseIndmoneyCallbackUrl', () => {
+    it('reads state, code and issuer from a pasted callback address', () => {
+      expect(
+        parseIndmoneyCallbackUrl(
+          `  ${INDMONEY_LOOPBACK_REDIRECT_URI}?code=abc&state=xyz&iss=https%3A%2F%2Fmcp.indmoney.com%2F `,
+        ),
+      ).toEqual({
+        state: 'xyz',
+        code: 'abc',
+        iss: 'https://mcp.indmoney.com/',
+        error: undefined,
+      });
+    });
+
+    it('reads a cancelled authorization', () => {
+      expect(
+        parseIndmoneyCallbackUrl(
+          `${INDMONEY_LOOPBACK_REDIRECT_URI}?error=access_denied&state=xyz`,
+        ),
+      ).toMatchObject({ state: 'xyz', error: 'access_denied' });
+    });
+
+    it('rejects addresses that are not INDmoney callbacks', () => {
+      expect(() => parseIndmoneyCallbackUrl('not a url')).toThrow(
+        'Paste the full address',
+      );
+      expect(() =>
+        parseIndmoneyCallbackUrl('https://example.com/other?state=xyz'),
+      ).toThrow('not an INDmoney callback');
+      expect(() =>
+        parseIndmoneyCallbackUrl(`${INDMONEY_LOOPBACK_REDIRECT_URI}?code=abc`),
+      ).toThrow('not an INDmoney callback');
     });
   });
 });

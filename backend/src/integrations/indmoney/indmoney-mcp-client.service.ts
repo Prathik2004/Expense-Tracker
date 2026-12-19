@@ -4,9 +4,11 @@ import {
   OAuthClientInformationContext,
   StoredOAuthClientInformation,
   StreamableHTTPClientTransport,
+  RegistrationRejectedError,
   UnauthorizedError,
 } from '@modelcontextprotocol/client';
 import {
+  BadRequestException,
   ConflictException,
   Injectable,
   Logger,
@@ -31,10 +33,20 @@ import {
   IndmoneyOAuthProvider,
   IndmoneyOAuthProviderFactory,
 } from './indmoney-oauth.provider';
+import {
+  completionModeFor,
+  INDMONEY_LOOPBACK_REDIRECT_URI,
+  IndmoneyCallbackParams,
+  IndmoneyCompletionMode,
+  parseIndmoneyCallbackUrl,
+  resolveIndmoneyRedirectUri,
+} from './indmoney-urls';
 
 const DEFAULT_ENDPOINT = 'https://mcp.indmoney.com/mcp';
 const GENERIC_AUTH_ERROR =
   'INDmoney authorization failed. Please try connecting again.';
+const PASTE_EXPIRED_ERROR =
+  'That address has expired or was already used. Click Connect INDmoney and try again.';
 const GENERIC_DISCOVERY_ERROR =
   'Could not discover INDmoney tools. Please retry.';
 const GENERIC_SYNC_ERROR =
@@ -199,7 +211,10 @@ export class IndmoneyMcpClientService {
   async beginAuthorization(
     userId: string,
     forceReauthorization = false,
-  ): Promise<{ authorizationUrl: string }> {
+  ): Promise<{
+    authorizationUrl: string;
+    completion: IndmoneyCompletionMode;
+  }> {
     this.assertEnabled();
     await this.connectionModel
       .findOneAndUpdate(
@@ -238,28 +253,116 @@ export class IndmoneyMcpClientService {
       )
       .exec();
 
-    const provider = this.providerFactory.create(userId);
     try {
-      const result = await auth(provider, {
-        serverUrl: this.getEndpoint(),
-        resourceMetadataUrl: new URL(INDMONEY_RESOURCE_METADATA_URL),
-        scope: INDMONEY_REQUIRED_SCOPE,
-        forceReauthorization,
-      });
-
-      if (result === 'AUTHORIZED') {
-        await this.setConnected(userId);
-        return { authorizationUrl: '' };
+      const configuredRedirectUri = resolveIndmoneyRedirectUri(
+        this.configService,
+      );
+      let redirectUri = configuredRedirectUri;
+      let attempt: { result: string; provider: IndmoneyOAuthProvider };
+      try {
+        attempt = await this.startAuthorization(
+          userId,
+          redirectUri,
+          forceReauthorization,
+        );
+      } catch (error) {
+        if (
+          !isUnapprovedRedirectUri(error) ||
+          redirectUri === INDMONEY_LOOPBACK_REDIRECT_URI
+        ) {
+          throw error;
+        }
+        // INDmoney only approves loopback callbacks for dynamically
+        // registered clients; finish via a pasted callback address instead.
+        this.logger.warn(
+          'INDmoney rejected the configured redirect URI; using the loopback callback with paste-to-complete.',
+        );
+        redirectUri = INDMONEY_LOOPBACK_REDIRECT_URI;
+        attempt = await this.startAuthorization(
+          userId,
+          redirectUri,
+          forceReauthorization,
+        );
       }
 
-      const authorizationUrl = provider.getAuthorizationUrl();
+      await this.connectionModel
+        .updateOne({ userId }, { $set: { oauthRedirectUri: redirectUri } })
+        .exec();
+      const completion = completionModeFor(this.configService, redirectUri);
+
+      if (attempt.result === 'AUTHORIZED') {
+        await this.setConnected(userId);
+        return { authorizationUrl: '', completion };
+      }
+
+      const authorizationUrl = attempt.provider.getAuthorizationUrl();
       if (!authorizationUrl) {
         throw new Error('INDmoney OAuth did not provide an authorization URL');
       }
-      return { authorizationUrl: authorizationUrl.href };
-    } catch {
+      return { authorizationUrl: authorizationUrl.href, completion };
+    } catch (error) {
+      this.logger.warn(
+        `INDmoney authorization could not start: ${describeError(error)}`,
+      );
       await this.markError(userId, GENERIC_AUTH_ERROR);
       throw new ServiceUnavailableException(GENERIC_AUTH_ERROR);
+    }
+  }
+
+  private async startAuthorization(
+    userId: string,
+    redirectUri: string,
+    forceReauthorization: boolean,
+  ): Promise<{ result: string; provider: IndmoneyOAuthProvider }> {
+    const provider = this.providerFactory.create(userId, redirectUri);
+    const result = await auth(provider, {
+      serverUrl: this.getEndpoint(),
+      resourceMetadataUrl: new URL(INDMONEY_RESOURCE_METADATA_URL),
+      scope: INDMONEY_REQUIRED_SCOPE,
+      forceReauthorization,
+    });
+    return { result, provider };
+  }
+
+  /** Provider bound to the redirect URI this user's connection was made with. */
+  private async providerFor(userId: string): Promise<IndmoneyOAuthProvider> {
+    const connection = await this.connectionModel
+      .findOne({ userId })
+      .select('oauthRedirectUri')
+      .lean()
+      .exec();
+    return this.providerFactory.create(
+      userId,
+      connection?.oauthRedirectUri ?? undefined,
+    );
+  }
+
+  /** Completes authorization from a callback address the user pasted. */
+  async completeFromPastedCallback(
+    userId: string,
+    callbackUrl: string,
+  ): Promise<'connected' | 'cancelled'> {
+    this.assertEnabled();
+    let params: IndmoneyCallbackParams;
+    try {
+      params = parseIndmoneyCallbackUrl(callbackUrl);
+    } catch (error) {
+      throw new BadRequestException(describeError(error));
+    }
+    try {
+      return await this.completeAuthorization(
+        params.state,
+        params.code,
+        params.iss,
+        params.error,
+        userId,
+      );
+    } catch (error) {
+      // The user's own session is valid; a 401 here would sign them out.
+      if (error instanceof UnauthorizedException) {
+        throw new BadRequestException(PASTE_EXPIRED_ERROR);
+      }
+      throw error;
     }
   }
 
@@ -268,6 +371,7 @@ export class IndmoneyMcpClientService {
     code?: string,
     issuer?: string,
     authorizationError?: string,
+    expectedUserId?: string,
   ): Promise<'connected' | 'cancelled'> {
     this.assertEnabled();
     if (!state || state.length > 512 || !/^[A-Za-z0-9_-]+$/.test(state)) {
@@ -280,6 +384,8 @@ export class IndmoneyMcpClientService {
         {
           oauthStateHash: stateHash,
           oauthStateExpiresAt: { $gt: new Date() },
+          // A pasted callback may only complete the signed-in user's own flow.
+          ...(expectedUserId ? { userId: expectedUserId } : {}),
         },
         {
           $unset: {
@@ -320,7 +426,10 @@ export class IndmoneyMcpClientService {
       throw new UnauthorizedException(GENERIC_AUTH_ERROR);
     }
 
-    const provider = this.providerFactory.create(userId);
+    const provider = this.providerFactory.create(
+      userId,
+      connection.oauthRedirectUri ?? undefined,
+    );
     try {
       const result = await auth(provider, {
         serverUrl: this.getEndpoint(),
@@ -369,7 +478,7 @@ export class IndmoneyMcpClientService {
       );
     }
 
-    const provider = this.providerFactory.create(userId);
+    const provider = await this.providerFor(userId);
     const client = new Client({ name: 'expensify-indmoney', version: '1.0.0' });
     const transport = new StreamableHTTPClientTransport(
       new URL(this.getEndpoint()),
@@ -432,7 +541,7 @@ export class IndmoneyMcpClientService {
 
   async syncHoldings(userId: string): Promise<IndmoneySyncResponse> {
     this.assertEnabled();
-    const provider = this.providerFactory.create(userId);
+    const provider = await this.providerFor(userId);
     const client = new Client({ name: 'expensify-indmoney', version: '1.0.0' });
     const transport = new StreamableHTTPClientTransport(
       new URL(this.getEndpoint()),
@@ -611,7 +720,7 @@ export class IndmoneyMcpClientService {
     revocation: 'revoked' | 'unavailable' | 'failed';
   }> {
     this.assertEnabled();
-    const provider = this.providerFactory.create(userId);
+    const provider = await this.providerFor(userId);
     const context: OAuthClientInformationContext = { issuer: INDMONEY_ISSUER };
     const [tokens, clientInformation, discoveryState] = await Promise.all([
       provider.tokens(context),
@@ -1265,4 +1374,15 @@ function sumHoldingReturns(
     }
   }
   return found ? total : undefined;
+}
+
+function isUnapprovedRedirectUri(error: unknown): boolean {
+  return (
+    error instanceof RegistrationRejectedError &&
+    /invalid_redirect_uri/.test(error.body ?? '')
+  );
+}
+
+function describeError(error: unknown): string {
+  return error instanceof Error ? error.message.slice(0, 300) : 'unknown error';
 }

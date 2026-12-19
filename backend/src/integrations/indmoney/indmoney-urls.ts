@@ -2,6 +2,14 @@ import { ConfigService } from '@nestjs/config';
 
 export const INDMONEY_CALLBACK_PATH = '/integrations/indmoney/callback';
 export const INDMONEY_SETTINGS_PATH = '/settings/integrations';
+/**
+ * INDmoney only approves loopback redirect URIs (plus a few known MCP clients)
+ * for dynamic client registration. When it rejects the configured public
+ * callback, Expensify registers this loopback URI instead. Nothing listens on
+ * it: the user copies the address INDmoney sends them to back into the app.
+ */
+export const INDMONEY_LOOPBACK_REDIRECT_URI =
+  'http://127.0.0.1:53682/integrations/indmoney/callback';
 const DEV_FRONTEND_URL = 'http://localhost:3000';
 
 export type IndmoneyCallbackResult = 'connected' | 'cancelled' | 'error';
@@ -48,7 +56,8 @@ function assertPublicInProduction(
 
 /**
  * The exact backend callback URL registered with INDmoney. It never comes from
- * the request host, so a reverse proxy cannot change it.
+ * the request host, so a reverse proxy cannot change it. In production it must
+ * be a public HTTPS URL or a loopback URL (completed by pasting the address).
  */
 export function resolveIndmoneyRedirectUri(config: ConfigService): string {
   const value = config.get<string>('INDMONEY_REDIRECT_URI');
@@ -63,7 +72,13 @@ export function resolveIndmoneyRedirectUri(config: ConfigService): string {
       `INDMONEY_REDIRECT_URI must be an absolute URL ending in ${INDMONEY_CALLBACK_PATH}`,
     );
   }
-  assertPublicInProduction(config, 'INDMONEY_REDIRECT_URI', url);
+  if (
+    isProduction(config) &&
+    !isLocalHostname(url.hostname) &&
+    url.protocol !== 'https:'
+  ) {
+    throw new Error('INDMONEY_REDIRECT_URI must use HTTPS in production');
+  }
   return url.href;
 }
 
@@ -96,4 +111,54 @@ export function buildIndmoneyFrontendRedirect(
   );
   redirectUrl.searchParams.set('indmoney', result);
   return redirectUrl.toString();
+}
+
+export type IndmoneyCompletionMode = 'redirect' | 'paste';
+
+/**
+ * A loopback callback only reaches the backend when the backend itself runs on
+ * that machine (local development). Anywhere else the user pastes the address.
+ */
+export function completionModeFor(
+  config: ConfigService,
+  redirectUri: string,
+): IndmoneyCompletionMode {
+  const isLoopback = isLocalHostname(new URL(redirectUri).hostname);
+  const configured = config.get<string>('INDMONEY_REDIRECT_URI');
+  const reachable =
+    !isProduction(config) &&
+    configured !== undefined &&
+    new URL(configured).href === redirectUri;
+  return isLoopback && !reachable ? 'paste' : 'redirect';
+}
+
+export interface IndmoneyCallbackParams {
+  state: string;
+  code?: string;
+  iss?: string;
+  error?: string;
+}
+
+/** Reads state/code/iss/error from the callback address a user pasted. */
+export function parseIndmoneyCallbackUrl(
+  value: string,
+): IndmoneyCallbackParams {
+  let url: URL;
+  try {
+    url = new URL(value.trim());
+  } catch {
+    throw new Error('Paste the full address, starting with http');
+  }
+  const state = url.searchParams.get('state');
+  if (url.pathname !== INDMONEY_CALLBACK_PATH || !state) {
+    throw new Error(
+      `That address is not an INDmoney callback (it should contain ${INDMONEY_CALLBACK_PATH}?code=...&state=...)`,
+    );
+  }
+  return {
+    state,
+    code: url.searchParams.get('code') ?? undefined,
+    iss: url.searchParams.get('iss') ?? undefined,
+    error: url.searchParams.get('error') ?? undefined,
+  };
 }

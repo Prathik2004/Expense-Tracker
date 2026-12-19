@@ -59,8 +59,12 @@ export default function IntegrationsSettingsPage() {
   const [tools, setTools] = useState<DiscoveredTool[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [operation, setOperation] = useState<
-    "connect" | "discover" | "sync" | "disconnect" | null
+    "connect" | "complete" | "discover" | "sync" | "disconnect" | null
   >(null);
+  // Set when INDmoney can only send the browser to a loopback address: the user
+  // signs in on INDmoney, then pastes the address it lands on back here.
+  const [pasteAuthorizationUrl, setPasteAuthorizationUrl] = useState("");
+  const [pastedCallbackUrl, setPastedCallbackUrl] = useState("");
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
 
@@ -105,10 +109,10 @@ export default function IntegrationsSettingsPage() {
     setError("");
     setMessage("");
     try {
-      const response = await api.post<{ authorizationUrl: string | null }>(
-        "/integrations/indmoney/connect",
-        { forceReauthorization },
-      );
+      const response = await api.post<{
+        authorizationUrl: string | null;
+        completion?: "redirect" | "paste";
+      }>("/integrations/indmoney/connect", { forceReauthorization });
       if (!response.data.authorizationUrl) {
         await loadStatus();
         setMessage("INDmoney is already authorized.");
@@ -119,10 +123,49 @@ export default function IntegrationsSettingsPage() {
       if (authorizationUrl.origin !== "https://mcp.indmoney.com") {
         throw new Error("Unexpected INDmoney authorization host");
       }
+      if (response.data.completion === "paste") {
+        setPastedCallbackUrl("");
+        setPasteAuthorizationUrl(authorizationUrl.href);
+        return;
+      }
       window.location.assign(authorizationUrl.href);
     } catch {
       setError(
         "Could not start INDmoney authorization. Check the backend integration configuration.",
+      );
+    } finally {
+      setOperation(null);
+    }
+  };
+
+  const completeConnect = async () => {
+    setOperation("complete");
+    setError("");
+    setMessage("");
+    try {
+      const response = await api.post<{ result: "connected" | "cancelled" }>(
+        "/integrations/indmoney/complete",
+        { callbackUrl: pastedCallbackUrl },
+      );
+      setPasteAuthorizationUrl("");
+      setPastedCallbackUrl("");
+      await loadStatus();
+      setMessage(
+        response.data.result === "connected"
+          ? "INDmoney connected. Discover its available tools to continue."
+          : "INDmoney authorization was cancelled.",
+      );
+    } catch (err) {
+      const response = (
+        err as {
+          response?: { status?: number; data?: { message?: unknown } };
+        }
+      )?.response;
+      const detail = response?.data?.message;
+      setError(
+        response?.status === 400 && typeof detail === "string"
+          ? detail
+          : "Could not finish connecting. Copy the full address again, or start over with Connect INDmoney (each sign-in link works once, for 10 minutes).",
       );
     } finally {
       setOperation(null);
@@ -355,6 +398,86 @@ export default function IntegrationsSettingsPage() {
           )}
         </div>
       </section>
+
+      {pasteAuthorizationUrl && (
+        <section className="space-y-4 rounded-2xl border border-emerald-200 bg-white p-5 shadow-sm dark:border-emerald-900/50 dark:bg-zinc-900/70 sm:p-6">
+          <div>
+            <h2 className="font-semibold">Finish connecting INDmoney</h2>
+            <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
+              INDmoney only returns you to a local address, so this takes one
+              extra step.
+            </p>
+          </div>
+          <ol className="list-decimal space-y-1.5 pl-5 text-sm text-zinc-700 dark:text-zinc-300">
+            <li>Open INDmoney sign-in in a new tab and approve access.</li>
+            <li>
+              INDmoney then opens a page that will not load (it starts with
+              http://127.0.0.1). That is expected.
+            </li>
+            <li>
+              Copy the full address from that tab&apos;s address bar and paste
+              it below.
+            </li>
+          </ol>
+          <a
+            href={pasteAuthorizationUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex h-10 items-center gap-2 rounded-xl bg-emerald-600 px-4 text-sm font-semibold text-white transition hover:bg-emerald-700"
+          >
+            <Plug className="h-4 w-4" />
+            Open INDmoney sign-in
+          </a>
+          <form
+            className="space-y-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void completeConnect();
+            }}
+          >
+            <label
+              htmlFor="indmoney-callback-url"
+              className="block text-sm font-medium text-zinc-700 dark:text-zinc-200"
+            >
+              Address INDmoney sent you to
+            </label>
+            <input
+              id="indmoney-callback-url"
+              type="url"
+              required
+              autoComplete="off"
+              spellCheck={false}
+              value={pastedCallbackUrl}
+              onChange={(event) => setPastedCallbackUrl(event.target.value)}
+              placeholder="http://127.0.0.1:53682/integrations/indmoney/callback?code=…"
+              className="h-10 w-full rounded-xl border border-zinc-200 bg-white px-3 text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 dark:border-zinc-700 dark:bg-zinc-950"
+            />
+            <div className="flex flex-wrap gap-2 pt-1">
+              <button
+                type="submit"
+                disabled={!pastedCallbackUrl.trim() || operation !== null}
+                className="inline-flex h-10 items-center gap-2 rounded-xl bg-zinc-900 px-4 text-sm font-semibold text-white transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-white"
+              >
+                {operation === "complete" && (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                )}
+                Finish connecting
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPasteAuthorizationUrl("");
+                  setPastedCallbackUrl("");
+                  void loadStatus();
+                }}
+                className="inline-flex h-10 items-center rounded-xl border border-zinc-200 px-4 text-sm font-semibold text-zinc-700 transition hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800"
+              >
+                Cancel
+              </button>
+            </div>
+          </form>
+        </section>
+      )}
 
       {!status?.enabled && (
         <section className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/20 dark:text-amber-200">

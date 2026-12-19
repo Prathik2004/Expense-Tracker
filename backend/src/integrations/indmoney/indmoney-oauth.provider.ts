@@ -39,8 +39,12 @@ export class IndmoneyOAuthProviderFactory {
     private readonly configService: ConfigService,
   ) {}
 
-  create(userId: string): IndmoneyOAuthProvider {
-    const redirectUri = resolveIndmoneyRedirectUri(this.configService);
+  /**
+   * @param redirectUri the callback this user's connection was authorized
+   * with; defaults to the configured INDMONEY_REDIRECT_URI.
+   */
+  create(userId: string, redirectUri?: string): IndmoneyOAuthProvider {
+    redirectUri ??= resolveIndmoneyRedirectUri(this.configService);
 
     return new IndmoneyOAuthProvider(
       userId,
